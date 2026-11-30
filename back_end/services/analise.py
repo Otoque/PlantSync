@@ -273,6 +273,8 @@ def analise_sem_dados():
         "recomendacao": RECOMENDACOES["SEM_DADOS"],
         "trechos_fora_faixa": [],
         "eventos_porta": [],
+        "perfil_id": None,
+        "perfil_rotulo": None,
     }
 
 
@@ -328,4 +330,13 @@ def analisar_lote(leituras, faixa):
     )
     analise["trechos_fora_faixa"] = detectar_trechos_fora_da_faixa(leituras, piso, teto)
     analise["eventos_porta"] = detectar_eventos_porta(leituras)
+
+    # Perfil de falha (K-Means treinado em analytics/perfis_viagem.py): o
+    # nivel diz QUANTO a carga sofreu; o perfil sugere POR QUE. Import aqui
+    # dentro porque services/perfis.py importa funcoes deste modulo.
+    from services.perfis import perfil_do_lote
+
+    perfil = perfil_do_lote(leituras, faixa)
+    analise["perfil_id"] = perfil["id"] if perfil else None
+    analise["perfil_rotulo"] = perfil["rotulo"] if perfil else None
     return analise
