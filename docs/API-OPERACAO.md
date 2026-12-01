@@ -156,7 +156,7 @@ A posição registra medição e recebimento separadamente. Dados repetidos mant
 
 Consultas paginadas com metadados retornam `items`, `total`, `offset` e `limit`. Listas simples usam arrays conforme o esquema interativo. Leituras incluem `analysis` e a indicação de quebra da série quando aplicável.
 
-`analysis` traz também o perfil de falha da viagem: `perfil_id`, `perfil_rotulo` e `perfil_acao`. É o grupo mais próximo do K-Means treinado em `analytics/perfis_viagem.py`, salvo em `back_end/modelos/perfis_centroides.json`. O `nivel` diz quanto a carga sofreu; o perfil sugere por quê. Os três vêm `null` quando até 1% das leituras ficou fora da faixa ou quando há menos de duas leituras. O modelo foi treinado com viagens simuladas, e o painel o apresenta como experimental. Os ids e rótulos mudam se o modelo for retreinado.
+`analysis` traz também o perfil de falha da viagem: `perfil_id`, `perfil_rotulo` e `perfil_acao`. É o grupo mais próximo do K-Means treinado em `analytics/perfis_viagem.py`, salvo em `back_end/modelos/perfis_centroides.json`. O `nivel` diz quanto a carga sofreu; o perfil sugere por quê. Os três vêm `null` quando até 1% das leituras ficou fora da faixa ou quando há menos de duas leituras. O modelo foi treinado com viagens simuladas e completas; o painel só exibe o perfil quando o selo é elegível, a mesma condição do nível de risco. Os ids e rótulos mudam se o modelo for retreinado.
 
 Erros da aplicação usam o campo `erro`. Sessão ausente ou inválida responde `401`, acesso insuficiente `403`, recurso indisponível `404`, conflito `409` e limite de login `429` com `Retry-After`. A validação de campos é apresentada pelo handler da aplicação. Consulte o esquema para limites e campos de cada operação.
 

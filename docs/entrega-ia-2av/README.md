@@ -72,9 +72,10 @@ seções 2, 3 e 7.
 ### Painel
 
 - [`front_end/js/produto.js`](../../front_end/js/produto.js), função
-  `failureProfileHTML`: mostra o perfil e a ação sugerida no quadro "Risco acumulado"
-  do lote e do laudo, marcado como **experimental** porque o modelo foi treinado com
-  viagens simuladas.
+  `analysisHTML`: acrescenta a linha "Perfil de falha" e a ação sugerida ao card
+  "Risco acumulado", usado no lote e no laudo. A linha só aparece com
+  `seal.elegivel === true`, a mesma condição do nível de risco, porque o modelo foi
+  treinado sobre viagens completas.
 
 ### Testes
 
