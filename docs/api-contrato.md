@@ -506,8 +506,8 @@ O lote com a análise completa da viagem até agora.
       }
     ],
     "perfil_id": 1,
-    "perfil_rotulo": "Falha de refrigeracao (episodio unico)",
-    "perfil_acao": "Manutencao do compressor e do sistema de refrigeracao."
+    "perfil_rotulo": "Falha de refrigeração (episódio único)",
+    "perfil_acao": "Manutenção do compressor e do sistema de refrigeração."
   }
 }
 ```

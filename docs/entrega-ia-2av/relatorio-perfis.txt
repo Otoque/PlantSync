@@ -1,7 +1,7 @@
 ==============================================================================
  PLANTSYNC - RELATORIO DE PERFIS DE FALHA POR VIAGEM (K-MEANS)
  Projeto Integrador ADS 4o Periodo - Camada de IA, 2a unidade
- Gerado em: 30/11/2026 20:39:36
+ Gerado em: 30/11/2026 21:25:39
 ==============================================================================
 
 1. BASE ANALISADA
@@ -63,23 +63,23 @@
 
   Grupos com k=3 (valores do centroide):
     semente  1 [ok]
-      Falha de refrigeracao (episodio unico)       frio 0.01  conc 0.86  porta 0.09
+      Falha de refrigeração (episódio único)       frio 0.01  conc 0.86  porta 0.09
       Manuseio / aberturas de porta                frio 0.04  conc 0.37  porta 0.47
       Termostato desregulado (frio)                frio 0.93  conc 0.67  porta 0.01
     semente  2 [ok]
-      Falha de refrigeracao (episodio unico)       frio 0.00  conc 0.92  porta 0.05
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.92  porta 0.05
       Manuseio / aberturas de porta                frio 0.03  conc 0.41  porta 0.50
       Termostato desregulado (frio)                frio 0.87  conc 0.66  porta 0.01
     semente  3 [ok]
-      Falha de refrigeracao (episodio unico)       frio 0.01  conc 0.88  porta 0.07
+      Falha de refrigeração (episódio único)       frio 0.01  conc 0.88  porta 0.07
       Manuseio / aberturas de porta                frio 0.06  conc 0.40  porta 0.48
       Termostato desregulado (frio)                frio 0.91  conc 0.68  porta 0.01
     semente  7 [ok]
-      Falha de refrigeracao (episodio unico)       frio 0.00  conc 0.90  porta 0.07
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.90  porta 0.07
       Manuseio / aberturas de porta                frio 0.03  conc 0.40  porta 0.56
       Termostato desregulado (frio)                frio 0.82  conc 0.61  porta 0.02
     semente 11 [ok]
-      Falha de refrigeracao (episodio unico)       frio 0.09  conc 0.88  porta 0.07
+      Falha de refrigeração (episódio único)       frio 0.09  conc 0.88  porta 0.07
       Manuseio / aberturas de porta                frio 0.03  conc 0.41  porta 0.52
       Termostato desregulado (frio)                frio 0.88  conc 0.66  porta 0.01
     semente 21 [ok]
@@ -89,32 +89,32 @@
 
   Grupos com k=4 (valores do centroide):
     semente  1 [REPETE PERFIL]
-      Falha de refrigeracao (episodio unico)       frio 0.01  conc 0.86  porta 0.09
+      Falha de refrigeração (episódio único)       frio 0.01  conc 0.86  porta 0.09
       Manuseio / aberturas de porta                frio 0.02  conc 0.36  porta 0.48
       Termostato desregulado (frio)                frio 0.86  conc 0.65  porta 0.01
       Termostato desregulado (frio)                frio 0.95  conc 0.68  porta 0.01
     semente  2 [REPETE PERFIL]
-      Falha de refrigeracao (episodio unico)       frio 0.00  conc 0.90  porta 0.05
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.90  porta 0.05
       Manuseio / aberturas de porta                frio 0.04  conc 0.54  porta 0.52
       Manuseio / aberturas de porta                frio 0.03  conc 0.25  porta 0.49
       Termostato desregulado (frio)                frio 0.87  conc 0.66  porta 0.01
     semente  3 [REPETE PERFIL]
-      Falha de refrigeracao (episodio unico)       frio 0.00  conc 0.89  porta 0.08
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.89  porta 0.08
       Manuseio / aberturas de porta                frio 0.02  conc 0.41  porta 0.50
       Termostato desregulado (frio)                frio 0.91  conc 0.65  porta 0.01
       Termostato desregulado (frio)                frio 0.88  conc 0.65  porta 0.02
     semente  7 [ok]
       Desvio misto (calor e frio na mesma viagem)  frio 0.44  conc 0.29  porta 0.18
-      Falha de refrigeracao (episodio unico)       frio 0.00  conc 0.90  porta 0.06
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.90  porta 0.06
       Manuseio / aberturas de porta                frio 0.03  conc 0.41  porta 0.56
       Termostato desregulado (frio)                frio 0.83  conc 0.66  porta 0.01
     semente 11 [ok]
       Desvio misto (calor e frio na mesma viagem)  frio 0.30  conc 0.33  porta 0.30
-      Falha de refrigeracao (episodio unico)       frio 0.09  conc 0.88  porta 0.07
+      Falha de refrigeração (episódio único)       frio 0.09  conc 0.88  porta 0.07
       Manuseio / aberturas de porta                frio 0.02  conc 0.44  porta 0.55
       Termostato desregulado (frio)                frio 0.88  conc 0.68  porta 0.01
     semente 21 [REPETE PERFIL]
-      Falha de refrigeracao (episodio unico)       frio 0.04  conc 0.88  porta 0.06
+      Falha de refrigeração (episódio único)       frio 0.04  conc 0.88  porta 0.06
       Manuseio / aberturas de porta                frio 0.02  conc 0.36  porta 0.56
       Termostato desregulado (frio)                frio 0.93  conc 0.71  porta 0.01
       Termostato desregulado (frio)                frio 0.56  conc 0.39  porta 0.14
@@ -122,9 +122,9 @@
   Presenca de cada perfil com k=3:
     Manuseio / aberturas de porta                6 de 6 sementes
     Termostato desregulado (frio)                6 de 6 sementes
-    Falha de refrigeracao (episodio unico)       5 de 6 sementes
+    Falha de refrigeração (episódio único)       5 de 6 sementes
     Desvio misto (calor e frio na mesma viagem)  1 de 6 sementes
-    semente 21: no lugar de 'Falha de refrigeracao (episodio unico)'
+    semente 21: no lugar de 'Falha de refrigeração (episódio único)'
       a regra leu 'Desvio misto (calor e frio na mesma viagem)'
       (centroide: frio 0.14, conc 0.88). Um grupo perto de um
       limiar da regra pode mudar de leitura sem que o agrupamento
@@ -162,15 +162,15 @@ grupo
 
   G0 - Termostato desregulado (frio)  (32 viagens)
      frio 0.82 | concentracao 0.61 | fora c/ porta 0.02 | aberturas/dia 1.2 | fora 49.9%
-     Acao sugerida: Revisar setpoint e calibracao do termostato do bau.
+     Acao sugerida: Revisar setpoint e calibração do termostato do baú.
 
-  G1 - Falha de refrigeracao (episodio unico)  (48 viagens)
+  G1 - Falha de refrigeração (episódio único)  (48 viagens)
      frio 0.00 | concentracao 0.90 | fora c/ porta 0.07 | aberturas/dia 0.9 | fora 11.8%
-     Acao sugerida: Manutencao do compressor e do sistema de refrigeracao.
+     Acao sugerida: Manutenção do compressor e do sistema de refrigeração.
 
   G2 - Manuseio / aberturas de porta  (37 viagens)
      frio 0.03 | concentracao 0.40 | fora c/ porta 0.56 | aberturas/dia 1.8 | fora 3.6%
-     Acao sugerida: Reduzir tempo de doca e numero de aberturas; treinar equipe.
+     Acao sugerida: Reduzir tempo de doca e número de aberturas; treinar equipe.
 
   AVISO: a regra so sugere. A interpretacao final de cada grupo e da
   equipe, conferindo os centroides e algumas viagens de cada grupo.
