@@ -55,16 +55,17 @@ seções 2, 3 e 7.
   JSON e devolve o grupo do centroide mais próximo (distância euclidiana), ou
   `None` quando o lote não tem desvio relevante.
 - **Caminho usado pelo painel (API v1):** em
-  [`back_end/services/operacao_monitoramento.py`, linhas 216–226](../../back_end/services/operacao_monitoramento.py#L216-L226),
+  [`back_end/services/operacao_monitoramento.py`, linhas 216–227](../../back_end/services/operacao_monitoramento.py#L216-L227),
   `dados_analise()` chama `perfil_do_lote` e acrescenta `perfil_id`, `perfil_rotulo` e
   `perfil_acao` ao `analysis` de `GET /api/v1/lotes/{codigo}/leituras`, que alimenta o
   detalhe do lote e o laudo. Documentado em [`docs/API-OPERACAO.md`](../API-OPERACAO.md).
 - **Caminho da API anterior (sem `/v1`):** trechos alterados em
   [`back_end/services/analise.py`](../../back_end/services/analise.py):
-  - [linhas 276–277](../../back_end/services/analise.py#L276-L277): `analise_sem_dados()`
-    passa a devolver `perfil_id` e `perfil_rotulo` como `None`.
-  - [linhas 334–341](../../back_end/services/analise.py#L334-L341): `analisar_lote()`
-    chama `perfil_do_lote` e acrescenta `perfil_id` e `perfil_rotulo` ao retorno.
+  - [linhas 276–278](../../back_end/services/analise.py#L276-L278): `analise_sem_dados()`
+    passa a devolver `perfil_id`, `perfil_rotulo` e `perfil_acao` como `None`.
+  - [linhas 339–347](../../back_end/services/analise.py#L339-L347): `analisar_lote()`
+    chama `perfil_do_lote` e acrescenta `perfil_id`, `perfil_rotulo` e `perfil_acao` ao
+    retorno; o novo parâmetro opcional `fase` limita o perfil à fase 3.
   - Documentado em [`docs/api-contrato.md`](../api-contrato.md). Essas rotas respondem
     `410` depois que a operação por empresa é iniciada.
 - Nenhum campo existente foi alterado em nenhum dos dois caminhos.
@@ -73,9 +74,14 @@ seções 2, 3 e 7.
 
 - [`front_end/js/produto.js`](../../front_end/js/produto.js), função
   `analysisHTML`: acrescenta a linha "Perfil de falha" e a ação sugerida ao card
-  "Risco acumulado", usado no lote e no laudo. A linha só aparece com
-  `seal.elegivel === true`, a mesma condição do nível de risco, porque o modelo foi
-  treinado sobre viagens completas.
+  "Risco acumulado", usado no lote e no laudo, sempre que o campo vem preenchido.
+- **Quando o perfil é atribuído:** só com o lote na fase 3 (Recebido). O modelo foi
+  treinado sobre viagens completas; numa viagem em andamento o diagnóstico ainda pode
+  mudar. A regra fica no backend, em `perfil_liberado()` de
+  [`back_end/services/perfis.py`](../../back_end/services/perfis.py), e vale para
+  `analisar_lote(leituras, faixa, fase)` e para `dados_analise()` da v1. O lote da API
+  anterior não tem fase: encerrado equivale à fase 3 (`fase_do_lote()` em
+  [`back_end/services/lotes.py`](../../back_end/services/lotes.py)).
 
 ### Testes
 
@@ -85,8 +91,11 @@ seções 2, 3 e 7.
   `analisar_lote()` traz o perfil. Os testes localizam os grupos pelo centroide, não
   pelo id, e por isso continuam válidos se o modelo for retreinado.
 - [`back_end/tests/test_api_operacao.py`](../../back_end/tests/test_api_operacao.py),
-  `test_analise_do_lote_traz_o_perfil_de_falha`: o perfil chega pela rota
-  `/api/v1/lotes/{codigo}/leituras`, a mesma que o painel usa.
+  `test_perfil_de_falha_so_aparece_com_o_lote_recebido`: leva um lote com desvio
+  por carregar, despachar e receber pela rota `/api/v1`, a mesma que o painel usa, e
+  confere que o perfil vem vazio nas fases 0, 1 e 2 e preenchido na fase 3.
+- [`back_end/tests/test_perfis.py`](../../back_end/tests/test_perfis.py) também cobre
+  `analisar_lote(..., fase=3)` com perfil e as fases 0, 1 e 2 sem perfil.
 
 ### Demonstração no painel
 

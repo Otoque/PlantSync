@@ -523,8 +523,9 @@ de `temp_max_c` da fruta (mesmo critério do `fora_faixa_termica` do
 - `perfil_id`, `perfil_rotulo` e `perfil_acao`: perfil de falha da viagem, o grupo do
   K-Means (`analytics/perfis_viagem.py`) mais próximo do lote, calculado com o modelo de
   `back_end/modelos/perfis_centroides.json`, e a ação corretiva sugerida para ele. O
-  `nivel` diz quanto a carga sofreu; o perfil sugere por quê. Vêm `null` quando até 1% das leituras ficou fora da faixa, quando há
-  menos de duas leituras ou quando o lote não tem leituras. Os ids e rótulos mudam se o
+  `nivel` diz quanto a carga sofreu; o perfil sugere por quê. Vêm `null` enquanto o lote não for encerrado, quando até 1% das
+  leituras ficou fora da faixa, quando há menos de duas leituras ou quando o lote não
+  tem leituras. Os ids e rótulos mudam se o
   modelo for retreinado.
 
 Lote sem leituras: `analise.amostras` é `0`, os três níveis são `SEM_DADOS`, os campos
