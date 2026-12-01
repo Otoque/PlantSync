@@ -288,9 +288,9 @@ function analysisHTML(analysis, seal) {
   const stagesHTML = stages.length ? `<details class="section-space"><summary>Exposição por etapa</summary>${table(['Etapa','Responsável','Calor','Frio'],stages.map(stage=>`<tr><td>${esc(phase(stage.fase))}</td><td>${esc(stage.responsavel || '—')}</td><td>${number(stage.graus_hora_acima)} °C·h</td><td>${number(stage.graus_hora_abaixo)} °C·h</td></tr>`))}</details>` : '';
   const gapsHTML = gaps.length ? `<details class="section-space"><summary>Períodos sem cobertura contínua</summary>${table(['Etapa','De','Até'],gaps.map(gap=>`<tr><td>${esc(phase(gap.fase))}</td><td>${date(gap.inicio)}</td><td>${date(gap.fim)}</td></tr>`))}</details>` : '';
   const observations = analysis.amostras ? info('Leituras fora da faixa',number(analysis.amostras_fora_faixa)) : '';
-  // Perfil de falha (K-Means): mesma condicao do nivel de risco. O modelo foi
-  // treinado sobre viagens completas, entao so aparece com o selo elegivel.
-  const profile = seal?.elegivel === true && analysis.perfil_rotulo
+  // Perfil de falha (K-Means). O backend so o preenche com o lote na fase 3
+  // (Recebido); aqui basta a presenca do campo.
+  const profile = analysis.perfil_rotulo
     ? `${info('Perfil de falha', analysis.perfil_rotulo)}${analysis.perfil_acao ? `<p class="section-space">${esc(analysis.perfil_acao)}</p>` : ''}`
     : '';
   return `${tag(category || 'Avaliação pendente', seal?.elegivel === true ? ({VERDE:'green',AMARELO:'orange',LARANJA:'orange',VERMELHO:'red'})[analysis.nivel] : '')}${details}${observations}${profile}${seal?.elegivel === true && analysis.recomendacao ? `<p class="section-space">${esc(analysis.recomendacao)}</p>` : ''}${stagesHTML}${gapsHTML}`;
