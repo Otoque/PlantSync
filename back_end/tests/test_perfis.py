@@ -99,15 +99,20 @@ def test_features_de_composicao_da_viagem_com_porta():
 
 def test_analise_do_lote_traz_o_perfil():
     analise = analisar_lote(viagem_com_frio(), FAIXA_UVA)
-    assert analise["perfil_id"] == grupo_com_maior("fracao_frio")
-    assert isinstance(analise["perfil_rotulo"], str)
+    frio = grupo_com_maior("fracao_frio")
+    grupo = next(g for g in carregar_modelo()["grupos"] if g["id"] == frio)
+    assert analise["perfil_id"] == frio
+    assert analise["perfil_rotulo"] == grupo["rotulo"]
+    assert analise["perfil_acao"] == grupo["acao_sugerida"]
 
 
 def test_analise_sem_desvio_e_sem_dados_trazem_perfil_nulo():
     sem_desvio = analisar_lote(viagem(lambda minutos: 1.0), FAIXA_UVA)
     assert sem_desvio["perfil_id"] is None
     assert sem_desvio["perfil_rotulo"] is None
+    assert sem_desvio["perfil_acao"] is None
 
     sem_dados = analisar_lote([], FAIXA_UVA)
     assert sem_dados["perfil_id"] is None
     assert sem_dados["perfil_rotulo"] is None
+    assert sem_dados["perfil_acao"] is None

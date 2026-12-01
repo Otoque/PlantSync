@@ -275,6 +275,7 @@ def analise_sem_dados():
         "eventos_porta": [],
         "perfil_id": None,
         "perfil_rotulo": None,
+        "perfil_acao": None,
     }
 
 
@@ -339,4 +340,5 @@ def analisar_lote(leituras, faixa):
     perfil = perfil_do_lote(leituras, faixa)
     analise["perfil_id"] = perfil["id"] if perfil else None
     analise["perfil_rotulo"] = perfil["rotulo"] if perfil else None
+    analise["perfil_acao"] = perfil["acao"] if perfil else None
     return analise

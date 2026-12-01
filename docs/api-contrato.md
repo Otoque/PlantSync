@@ -506,7 +506,8 @@ O lote com a análise completa da viagem até agora.
       }
     ],
     "perfil_id": 1,
-    "perfil_rotulo": "Falha de refrigeracao (episodio unico)"
+    "perfil_rotulo": "Falha de refrigeracao (episodio unico)",
+    "perfil_acao": "Manutencao do compressor e do sistema de refrigeracao."
   }
 }
 ```
@@ -519,10 +520,10 @@ de `temp_max_c` da fruta (mesmo critério do `fora_faixa_termica` do
 - `trechos_fora_faixa`: cada trecho tem `lado` (`acima` ou `abaixo`) e
   `temp_extrema_c`, a temperatura mais distante da faixa no trecho (a maior, se acima; a
   menor, se abaixo). Trecho de uma leitura só tem `duracao_min` igual a `0`.
-- `perfil_id` e `perfil_rotulo`: perfil de falha da viagem, o grupo do K-Means
-  (`analytics/perfis_viagem.py`) mais próximo do lote, calculado com o modelo de
-  `back_end/modelos/perfis_centroides.json`. O `nivel` diz quanto a carga sofreu; o perfil
-  sugere por quê. Vêm `null` quando até 1% das leituras ficou fora da faixa, quando há
+- `perfil_id`, `perfil_rotulo` e `perfil_acao`: perfil de falha da viagem, o grupo do
+  K-Means (`analytics/perfis_viagem.py`) mais próximo do lote, calculado com o modelo de
+  `back_end/modelos/perfis_centroides.json`, e a ação corretiva sugerida para ele. O
+  `nivel` diz quanto a carga sofreu; o perfil sugere por quê. Vêm `null` quando até 1% das leituras ficou fora da faixa, quando há
   menos de duas leituras ou quando o lote não tem leituras. Os ids e rótulos mudam se o
   modelo for retreinado.
 
