@@ -503,11 +503,11 @@ def _estilo_eixo(ax):
 
 def grafico_escolha_k(avaliacao, k_adotado, k_max_sil):
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.8))
-    fig.suptitle("PlantSync - Escolha do numero de grupos (k)",
+    fig.suptitle("PlantSync - Escolha do número de grupos (k)",
                  fontsize=14, fontweight="bold")
 
-    for ax, coluna, titulo in [(ax1, "inercia", "Cotovelo (inercia)"),
-                               (ax2, "silhouette", "Silhouette medio")]:
+    for ax, coluna, titulo in [(ax1, "inercia", "Cotovelo (inércia)"),
+                               (ax2, "silhouette", "Silhouette médio")]:
         ax.plot(avaliacao["k"], avaliacao[coluna], color="#257de0", lw=2,
                 marker="o", ms=8, mec="white", mew=2)
         ax.axvline(k_adotado, color="#0B6E4F", lw=2,
@@ -516,7 +516,7 @@ def grafico_escolha_k(avaliacao, k_adotado, k_max_sil):
             ax.axvline(k_max_sil, color="#991B1B", lw=1.5, ls="--",
                        label=f"maior silhouette (k = {k_max_sil})")
         ax.set_title(titulo, fontweight="bold")
-        ax.set_xlabel("k (numero de grupos)")
+        ax.set_xlabel("k (número de grupos)")
         ax.set_xticks(avaliacao["k"])
         ax.legend(fontsize=9, framealpha=0.9)
         _estilo_eixo(ax)
@@ -526,7 +526,7 @@ def grafico_escolha_k(avaliacao, k_adotado, k_max_sil):
                      textcoords="offset points", xytext=(0, 9), ha="center",
                      fontsize=8, color=COR_TEXTO)
     ax2.margins(y=0.18)          # folga para os rotulos nao tocarem a linha
-    ax1.set_ylabel("Inercia (soma das distancias ao quadrado)")
+    ax1.set_ylabel("Inércia (soma das distâncias ao quadrado)")
     ax2.set_ylabel("Silhouette (-1 a 1)")
 
     plt.tight_layout()
@@ -539,7 +539,7 @@ def grafico_escolha_k(avaliacao, k_adotado, k_max_sil):
 def grafico_clusters(tabela, Xp, grupos_treino, rotulos):
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6.2),
                                    gridspec_kw={"width_ratios": [1.1, 1]})
-    fig.suptitle("PlantSync - Perfis de falha (K-Means) x semaforo de risco",
+    fig.suptitle("PlantSync - Perfis de falha (K-Means) x semáforo de risco",
                  fontsize=14, fontweight="bold")
 
     # --- (esq) PCA 2D: so para DESENHAR. O K-Means rodou nas features do modelo.
@@ -551,10 +551,10 @@ def grafico_clusters(tabela, Xp, grupos_treino, rotulos):
                     marker=MARCADORES_GRUPO[g], edgecolor="white", lw=1.2,
                     label=f"G{g}: {rotulos[g]} ({m.sum()})")
     var = pca.explained_variance_ratio_ * 100
-    ax1.set_title("Viagens no plano PCA (apenas visualizacao;\n"
+    ax1.set_title("Viagens no plano PCA (apenas visualização;\n"
                   f"o agrupamento usa as {len(FEATURES)} features)", fontweight="bold")
-    ax1.set_xlabel(f"Componente 1 ({var[0]:.1f}% da variancia)")
-    ax1.set_ylabel(f"Componente 2 ({var[1]:.1f}% da variancia)")
+    ax1.set_xlabel(f"Componente 1 ({var[0]:.1f}% da variância)")
+    ax1.set_ylabel(f"Componente 2 ({var[1]:.1f}% da variância)")
     ax1.legend(fontsize=8, loc="best", framealpha=0.9)
     _estilo_eixo(ax1)
 
@@ -578,10 +578,10 @@ def grafico_clusters(tabela, Xp, grupos_treino, rotulos):
     for i, total in enumerate(base):
         ax2.text(i, total + 0.8, f"{int(total)}", ha="center", fontsize=9,
                  color=COR_TEXTO)
-    ax2.set_title("Composicao de cada nivel do semaforo por perfil",
+    ax2.set_title("Composição de cada nível do semáforo por perfil",
                   fontweight="bold")
-    ax2.set_xlabel("Nivel do semaforo (graus-hora)")
-    ax2.set_ylabel("Numero de viagens")
+    ax2.set_xlabel("Nível do semáforo (graus-hora)")
+    ax2.set_ylabel("Número de viagens")
     ax2.legend(fontsize=8, loc="upper right", framealpha=0.9)
     _estilo_eixo(ax2)
 
