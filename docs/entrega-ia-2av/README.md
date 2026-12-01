@@ -54,14 +54,27 @@ seções 2, 3 e 7.
   de `services/analise.py`; `perfil_do_lote` padroniza com a média e o desvio do
   JSON e devolve o grupo do centroide mais próximo (distância euclidiana), ou
   `None` quando o lote não tem desvio relevante.
-- Trechos alterados em [`back_end/services/analise.py`](../../back_end/services/analise.py):
+- **Caminho usado pelo painel (API v1):** em
+  [`back_end/services/operacao_monitoramento.py`, linhas 216–226](../../back_end/services/operacao_monitoramento.py#L216-L226),
+  `dados_analise()` chama `perfil_do_lote` e acrescenta `perfil_id`, `perfil_rotulo` e
+  `perfil_acao` ao `analysis` de `GET /api/v1/lotes/{codigo}/leituras`, que alimenta o
+  detalhe do lote e o laudo. Documentado em [`docs/API-OPERACAO.md`](../API-OPERACAO.md).
+- **Caminho da API anterior (sem `/v1`):** trechos alterados em
+  [`back_end/services/analise.py`](../../back_end/services/analise.py):
   - [linhas 276–277](../../back_end/services/analise.py#L276-L277): `analise_sem_dados()`
     passa a devolver `perfil_id` e `perfil_rotulo` como `None`.
   - [linhas 334–341](../../back_end/services/analise.py#L334-L341): `analisar_lote()`
     chama `perfil_do_lote` e acrescenta `perfil_id` e `perfil_rotulo` ao retorno.
-    Nenhum campo existente foi alterado.
-- [`docs/api-contrato.md`](../api-contrato.md): os dois campos novos documentados no
-  `GET /api/lotes/{id}`.
+  - Documentado em [`docs/api-contrato.md`](../api-contrato.md). Essas rotas respondem
+    `410` depois que a operação por empresa é iniciada.
+- Nenhum campo existente foi alterado em nenhum dos dois caminhos.
+
+### Painel
+
+- [`front_end/js/produto.js`](../../front_end/js/produto.js), função
+  `failureProfileHTML`: mostra o perfil e a ação sugerida no quadro "Risco acumulado"
+  do lote e do laudo, marcado como **experimental** porque o modelo foi treinado com
+  viagens simuladas.
 
 ### Testes
 
@@ -70,6 +83,16 @@ seções 2, 3 e 7.
   manuseio, os dois perfis são diferentes, viagem sem desvio devolve `None`, e
   `analisar_lote()` traz o perfil. Os testes localizam os grupos pelo centroide, não
   pelo id, e por isso continuam válidos se o modelo for retreinado.
+- [`back_end/tests/test_api_operacao.py`](../../back_end/tests/test_api_operacao.py),
+  `test_analise_do_lote_traz_o_perfil_de_falha`: o perfil chega pela rota
+  `/api/v1/lotes/{codigo}/leituras`, a mesma que o painel usa.
+
+### Demonstração no painel
+
+- [`back_end/scripts/demo_perfis_de_falha.py`](../../back_end/scripts/demo_perfis_de_falha.py):
+  com a API no ar, cria pela própria API três lotes de uva com 48 h de leituras
+  simuladas (frio, calor e aberturas de porta). Cada um aparece no painel com o
+  seu perfil. Os dados são fictícios e cada execução cria lotes novos.
 
 ## Como reproduzir
 
@@ -82,6 +105,9 @@ python perfis_viagem.py
 # Testes do backend
 cd ../back_end
 pytest
+
+# Ver no painel: com a API e o painel no ar, crie os lotes de demonstração
+python scripts/demo_perfis_de_falha.py
 ```
 
 As saídas do script vão para `analytics/outputs/`, que não é versionada. Os arquivos
