@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta
 
+import pytest
+
 from services.analise import analisar_lote
 from services.perfis import carregar_modelo, features_da_viagem, perfil_do_lote
 
@@ -116,3 +118,21 @@ def test_analise_sem_desvio_e_sem_dados_trazem_perfil_nulo():
     assert sem_dados["perfil_id"] is None
     assert sem_dados["perfil_rotulo"] is None
     assert sem_dados["perfil_acao"] is None
+
+
+def test_lote_recebido_com_desvio_recebe_perfil():
+    analise = analisar_lote(viagem_com_frio(), FAIXA_UVA, fase=3)
+    assert analise["perfil_id"] == grupo_com_maior("fracao_frio")
+    assert analise["perfil_rotulo"] is not None
+    assert analise["perfil_acao"] is not None
+
+
+@pytest.mark.parametrize("fase", [0, 1, 2])
+def test_lote_antes_do_recebimento_nao_recebe_perfil(fase):
+    # Mesmo desvio do teste acima: so a fase muda.
+    analise = analisar_lote(viagem_com_frio(), FAIXA_UVA, fase=fase)
+    assert analise["perfil_id"] is None
+    assert analise["perfil_rotulo"] is None
+    assert analise["perfil_acao"] is None
+    # O resto da analise nao depende da fase.
+    assert analise["nivel"] == analisar_lote(viagem_com_frio(), FAIXA_UVA, fase=3)["nivel"]

@@ -210,9 +210,18 @@ def leituras_do_lote(sessao, lote):
     return lista
 
 
+def fase_do_lote(lote):
+    """
+    Fase equivalente a da operacao v1 (services/operacao.py). O lote desta API
+    nao tem fase: encerrar marca a chegada ao destino, que equivale a fase 3
+    (Recebido); aberto, o lote esta em transito (fase 2).
+    """
+    return 3 if lote.fim is not None else 2
+
+
 def buscar_e_analisar(sessao, lote):
     """Busca as leituras do lote no banco e calcula a analise da viagem."""
-    return analisar_lote(leituras_do_lote(sessao, lote), faixa_do_lote(lote))
+    return analisar_lote(leituras_do_lote(sessao, lote), faixa_do_lote(lote), fase_do_lote(lote))
 
 
 def leituras_para_grafico(sessao, lote):

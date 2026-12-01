@@ -244,20 +244,33 @@ def test_laudo_emitido_preserva_revisao_apos_leitura_atrasada(operacao):
     assert obter(operacao, f"lotes/1/laudo/revisoes/{revisao}")["readingCount"] == 0
 
 
-def test_analise_do_lote_traz_o_perfil_de_falha(operacao):
-    # O painel le a analise por esta rota; o perfil precisa chegar ate aqui.
+def test_perfil_de_falha_so_aparece_com_o_lote_recebido(operacao):
+    # O painel le a analise por esta rota. O perfil so vem na fase 3 (Recebido).
     from services.perfis import carregar_modelo
 
-    (lote, outro), _, fonte, compartimento, passado = criar_cenario(operacao, segundo=True)
-    assert obter(operacao, f"lotes/{outro['id']}/leituras")["analysis"]["perfil_id"] is None
-
-    for minuto in range(1, 20):
+    (lote,), viagem, fonte, compartimento, passado = criar_cenario(operacao)
+    for minuto in range(1, 16):
         post(operacao, f"sensores/{fonte}/leituras", {"entryId": minuto,
              "measuredAt": utc_depois(passado, 60 * minuto), "temperature": -10})
 
-    analise = obter(operacao, f"lotes/{lote['id']}/leituras")["analysis"]
+    def perfil():
+        analise = obter(operacao, f"lotes/{lote['id']}/leituras")["analysis"]
+        assert analise["amostras"] == 15
+        return analise["perfil_id"], analise["perfil_rotulo"], analise["perfil_acao"]
+
+    def fase():
+        return obter(operacao, f"lotes/{lote['id']}")["phase"]
+
+    assert fase() == 0 and perfil() == (None, None, None)
+    carregar(operacao, lote, viagem, compartimento, utc_depois(passado, 1000))
+    assert fase() == 1 and perfil() == (None, None, None)
+    post(operacao, "viagens/V-1/despachar", {"effectiveAt": utc_depois(passado, 1010)})
+    assert fase() == 2 and perfil() == (None, None, None)
+    atual = obter(operacao, f"lotes/{lote['id']}")
+    post(operacao, f"lotes/{lote['id']}/receber", {"version": atual["version"],
+         "effectiveAt": utc_depois(passado, 1020)})
+    assert fase() == 3
+
     grupos = carregar_modelo()["grupos"]
     frio = max(grupos, key=lambda grupo: grupo["centroide"]["fracao_frio"])
-    assert analise["perfil_id"] == frio["id"]
-    assert analise["perfil_rotulo"] == frio["rotulo"]
-    assert analise["perfil_acao"] == frio["acao_sugerida"]
+    assert perfil() == (frio["id"], frio["rotulo"], frio["acao_sugerida"])

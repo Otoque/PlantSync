@@ -40,6 +40,16 @@ CAMINHO_MODELO = os.path.join(
 # Evita divisao por zero nas razoes (mesmo valor do script de treino).
 EPS = 1e-9
 
+# Fase "Recebido" do lote (TRANSICOES em services/operacao.py: receber 2 -> 3).
+# O modelo foi treinado sobre viagens completas: atribuir perfil a uma viagem
+# em andamento daria um diagnostico que pode mudar ate o recebimento.
+FASE_RECEBIDO = 3
+
+
+def perfil_liberado(fase):
+    """None = chamada sem fase (sem restricao); senao, so na fase Recebido."""
+    return fase is None or fase == FASE_RECEBIDO
+
 
 @lru_cache(maxsize=1)
 def carregar_modelo():
