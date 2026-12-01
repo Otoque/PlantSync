@@ -288,7 +288,15 @@ function analysisHTML(analysis, seal) {
   const stagesHTML = stages.length ? `<details class="section-space"><summary>Exposição por etapa</summary>${table(['Etapa','Responsável','Calor','Frio'],stages.map(stage=>`<tr><td>${esc(phase(stage.fase))}</td><td>${esc(stage.responsavel || '—')}</td><td>${number(stage.graus_hora_acima)} °C·h</td><td>${number(stage.graus_hora_abaixo)} °C·h</td></tr>`))}</details>` : '';
   const gapsHTML = gaps.length ? `<details class="section-space"><summary>Períodos sem cobertura contínua</summary>${table(['Etapa','De','Até'],gaps.map(gap=>`<tr><td>${esc(phase(gap.fase))}</td><td>${date(gap.inicio)}</td><td>${date(gap.fim)}</td></tr>`))}</details>` : '';
   const observations = analysis.amostras ? info('Leituras fora da faixa',number(analysis.amostras_fora_faixa)) : '';
-  return `${tag(category || 'Avaliação pendente', seal?.elegivel === true ? ({VERDE:'green',AMARELO:'orange',LARANJA:'orange',VERMELHO:'red'})[analysis.nivel] : '')}${details}${observations}${seal?.elegivel === true && analysis.recomendacao ? `<p class="section-space">${esc(analysis.recomendacao)}</p>` : ''}${stagesHTML}${gapsHTML}`;
+  return `${tag(category || 'Avaliação pendente', seal?.elegivel === true ? ({VERDE:'green',AMARELO:'orange',LARANJA:'orange',VERMELHO:'red'})[analysis.nivel] : '')}${details}${observations}${seal?.elegivel === true && analysis.recomendacao ? `<p class="section-space">${esc(analysis.recomendacao)}</p>` : ''}${failureProfileHTML(analysis)}${stagesHTML}${gapsHTML}`;
+}
+
+// Perfil de falha sugerido pelo K-Means (analytics/perfis_viagem.py). Fica
+// marcado como experimental: o modelo foi treinado com viagens sintéticas.
+function failureProfileHTML(analysis) {
+  if (!analysis.perfil_rotulo) return '';
+  const action = analysis.perfil_acao ? `<p class="muted">Ação sugerida: ${esc(analysis.perfil_acao)}</p>` : '';
+  return `<div class="section-space">${info('Perfil de falha', analysis.perfil_rotulo)}${action}<p class="muted"><small>Experimental · sugestão de um modelo treinado com viagens simuladas; não substitui a avaliação de risco.</small></p></div>`;
 }
 
 function viewReport() {
