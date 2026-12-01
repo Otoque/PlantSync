@@ -242,3 +242,22 @@ def test_laudo_emitido_preserva_revisao_apos_leitura_atrasada(operacao):
     assert [r["readingCount"] for r in obter(operacao, "lotes/1/laudo/revisoes")] == [1, 0]
     revisao = primeiro["revision"]["id"]
     assert obter(operacao, f"lotes/1/laudo/revisoes/{revisao}")["readingCount"] == 0
+
+
+def test_analise_do_lote_traz_o_perfil_de_falha(operacao):
+    # O painel le a analise por esta rota; o perfil precisa chegar ate aqui.
+    from services.perfis import carregar_modelo
+
+    (lote, outro), _, fonte, compartimento, passado = criar_cenario(operacao, segundo=True)
+    assert obter(operacao, f"lotes/{outro['id']}/leituras")["analysis"]["perfil_id"] is None
+
+    for minuto in range(1, 20):
+        post(operacao, f"sensores/{fonte}/leituras", {"entryId": minuto,
+             "measuredAt": utc_depois(passado, 60 * minuto), "temperature": -10})
+
+    analise = obter(operacao, f"lotes/{lote['id']}/leituras")["analysis"]
+    grupos = carregar_modelo()["grupos"]
+    frio = max(grupos, key=lambda grupo: grupo["centroide"]["fracao_frio"])
+    assert analise["perfil_id"] == frio["id"]
+    assert analise["perfil_rotulo"] == frio["rotulo"]
+    assert analise["perfil_acao"] == frio["acao_sugerida"]

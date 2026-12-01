@@ -118,7 +118,7 @@ def distancia(a, b):
 
 def perfil_do_lote(leituras, faixa):
     """
-    Grupo de falha mais proximo do lote: {"id": int, "rotulo": str}.
+    Grupo de falha mais proximo do lote: {"id": int, "rotulo": str, "acao": str}.
     Devolve None quando o lote nao tem desvio relevante (mesmo limiar de
     pct_fora_faixa usado no treino) ou nao tem leituras suficientes.
     """
@@ -135,4 +135,8 @@ def perfil_do_lote(leituras, faixa):
         modelo["grupos"],
         key=lambda grupo: distancia(ponto, grupo["centroide_padronizado"]),
     )
-    return {"id": mais_proximo["id"], "rotulo": mais_proximo["rotulo"]}
+    return {
+        "id": mais_proximo["id"],
+        "rotulo": mais_proximo["rotulo"],
+        "acao": mais_proximo.get("acao_sugerida"),
+    }
