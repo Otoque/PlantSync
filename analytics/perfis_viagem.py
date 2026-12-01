@@ -91,6 +91,11 @@ FEATURES = [
     "temp_desvio_c",
 ]
 
+# Rotulo do perfil "misto": a secao de estabilidade compara por este texto.
+# Os rotulos e acoes sao lidos pelo usuario no painel e no laudo, por isso
+# levam acentos; comentarios e docstrings continuam sem.
+PERFIL_MISTO = "Desvio misto (calor e frio na mesma viagem)"
+
 # Sementes do teste de estabilidade: o modelo e retreinado em uma base nova
 # para cada uma, e o perfil so e aceito se aparecer em todas.
 SEMENTES_ESTABILIDADE = [1, 2, 3, 7, 11, 21]
@@ -404,19 +409,19 @@ def leitura_sugerida(c):
     """
     if c["fracao_frio"] >= 0.5:
         return ("Termostato desregulado (frio)",
-                "Revisar setpoint e calibracao do termostato do bau.")
+                "Revisar setpoint e calibração do termostato do baú.")
     if c["fracao_frio"] >= 0.1:
-        return ("Desvio misto (calor e frio na mesma viagem)",
+        return (PERFIL_MISTO,
                 "Revisar o controle de temperatura como um todo: compressor, "
                 "termostato e manuseio.")
     if c["fracao_fora_com_porta"] >= 0.35 and c["concentracao_desvio"] < 0.6:
         return ("Manuseio / aberturas de porta",
-                "Reduzir tempo de doca e numero de aberturas; treinar equipe.")
+                "Reduzir tempo de doca e número de aberturas; treinar equipe.")
     if c["concentracao_desvio"] >= 0.6:
-        return ("Falha de refrigeracao (episodio unico)",
-                "Manutencao do compressor e do sistema de refrigeracao.")
+        return ("Falha de refrigeração (episódio único)",
+                "Manutenção do compressor e do sistema de refrigeração.")
     return ("Desvio intermitente / misto",
-            "Investigar causas combinadas: vedacao, ciclagem e manuseio.")
+            "Investigar causas combinadas: vedação, ciclagem e manuseio.")
 
 
 def interpretar_grupos(centroides_orig):
@@ -432,7 +437,7 @@ def interpretar_grupos(centroides_orig):
             grupos.sort(key=lambda g: centroides_orig.loc[g, "severidade_log"])
             for i, g in enumerate(grupos):
                 sufixo = "mais leve" if i == 0 else ("mais grave" if i == len(grupos) - 1
-                                                     else f"intermediario {i}")
+                                                     else f"intermediário {i}")
                 leituras[g] = (f"{rotulo} - {sufixo}", leituras[g][1])
     return leituras
 
@@ -714,7 +719,7 @@ def emitir_relatorio(tabela, avaliacao, k, k_max_sil, centroides_pad,
                     f"{len(estabilidade)} sementes;")
                 add("  nas demais, o grupo extra repete um perfil (corte por gravidade).")
         for menor in [x for x in estaveis if x < k]:
-            if all("Desvio misto (calor e frio na mesma viagem)" in leituras_de(por_k[menor])
+            if all(PERFIL_MISTO in leituras_de(por_k[menor])
                    for por_k in estabilidade.values()):
                 add(f"  k={menor} e estavel, mas em todas as sementes um dos grupos junta")
                 add("  viagens de calor e de frio (leitura 'misto', centroide com")
