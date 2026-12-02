@@ -66,7 +66,7 @@ function graphData(selected, lot) {
   return [{label:'Temperatura',data:values,borderColor:'#245b43',backgroundColor:'#245b43',borderWidth:2,pointRadius:values.length > 200 ? 0 : 2,pointHoverRadius:5,spanGaps:false,order:1}, ...limits, ...extrema];
 }
 
-export function drawReadings(items, events, lot, publicView=false) {
+export function drawReadings(items, events, lot, {publicView=false, initialPeriod='all'}={}) {
   const target = document.getElementById('readings-chart');
   const readings = items.filter(item => Number.isFinite(readingDate(item))).sort((a,b) => readingDate(a)-readingDate(b));
   if (!readings.length) {
@@ -78,6 +78,7 @@ export function drawReadings(items, events, lot, publicView=false) {
   const container = target.querySelector('#reading-graph');
   const type = target.querySelector('#reading-range');
   const period = target.querySelector('#reading-period');
+  period.value = initialPeriod;
   const customPeriod = target.querySelector('#custom-period');
   const startField = target.querySelector('#reading-start');
   const endField = target.querySelector('#reading-end');

@@ -83,7 +83,7 @@ function showReport(lot,isReport) {
     report.insertAdjacentHTML('beforeend',`<section class="section-space" id="public-route"><h2>Percurso do lote</h2><p>${esc(route.message || 'Nenhum percurso registrado para este lote.')}</p>${points.length ? '<div id="route-map" class="map" aria-label="Percurso concluído deste lote"></div><p id="map-state" role="status" class="map-key"></p>' : ''}${route.available ? publicPager({offset:route.offset,limit:route.limit,total:route.total,count:points.length},'route') : ''}${points.length ? table(['Horário','Latitude','Longitude','Precisão'],points.map(point=>`<tr><td>${date(point.measuredAt)}</td><td>${esc(point.latitude)}</td><td>${esc(point.longitude)}</td><td>${number(point.accuracy)} m</td></tr>`)) : ''}</section>`);
     if (points.length) cleanups.push(drawMap({},route,null,false,true));
   }
-  cleanups.push(drawReadings(readings,events,lot,!isReport));
+  cleanups.push(drawReadings(readings,events,lot,{publicView:!isReport}));
 }
 
 async function open(nextReading=0,nextRoute=0) {

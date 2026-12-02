@@ -329,7 +329,7 @@ function viewDetail() {
     + (lot.pending ? '<div class="notice"><p><strong>Em trânsito · despacho a validar.</strong> A confirmação de quem assumiu a carga está pendente.</p></div>' : '')
     + `${lot.phase===0 ? '<p class="muted">Preparação é a fase inicial: não há fase anterior para retornar.</p>' : !can(lot,'retornar') ? '<p class="muted">Retorno de fase indisponível para seu acesso ou para o estado atual do lote.</p>' : ''}<nav class="tabbar" aria-label="Detalhes do lote">${tabs.map(([name,label]) => `<button type="button" data-detail="${name}" class="${detailTab === name ? 'active' : ''}" aria-pressed="${detailTab === name}">${label}</button>`).join('')}</nav>${body}`, 'lotes',lot.id);
   if (['visao','medicoes'].includes(detailTab)) {
-    const cleanChart=drawReadings(list(measures?.items),list(resources.history?.items),lot);
+    const cleanChart=drawReadings(list(measures?.items),list(resources.history?.items),lot,{initialPeriod:'3'});
     const cleanMap=resources.lotTrip && can(lot,'rota') ? drawMap(resources.lotTrip,resources.positions,resources.positionError,false,false,detailMapViewport) : null;
     currentMapViewport=cleanMap?.viewport;
     detailMapViewport=undefined;
