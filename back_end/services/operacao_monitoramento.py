@@ -28,6 +28,7 @@ from services.operacao_acesso import (
     confirmar, concessao, efetivo, erro, escopo, exigir_escopo, identificar, instante,
     lotes_visiveis, registrar_evento, utc,
 )
+from services.perfis import perfil_do_lote, perfil_liberado
 from services.sincronizacao import FOLGA_DO_RELOGIO, MARGEM_DE_ATRASO
 from services.cadastros import arquivo, exigir_ativo, filtro_ativos, nome_historico
 from services.conservacao_publica import documento_publico
@@ -224,11 +225,18 @@ def dados_analise(lote, registros, trechos, inicio, fim):
     for etapa in etapas.values():
         for chave in ("graus_hora_acima", "graus_hora_abaixo"):
             etapa[chave] = round(etapa[chave], 2)
+    # Perfil de falha (K-Means de analytics/perfis_viagem.py): o nivel diz
+    # QUANTO a carga sofreu; o perfil sugere POR QUE. None sem desvio relevante
+    # e antes da fase 3 (Recebido), mesma regra de analise.analisar_lote().
+    perfil = perfil_do_lote(amostras, faixa) if perfil_liberado(lote.fase) else None
     resultado.update({"metodo": METODO, "temperatura_faixa": [lote.temp_min_c, lote.temp_max_c],
                       "graus_hora_acima": round(acumulado[0], 2), "graus_hora_abaixo": round(acumulado[1], 2),
                       "nivel_acima": niveis[0], "nivel_abaixo": niveis[1], "nivel": nivel,
                       "recomendacao": recomendacao, "trechos_fora_faixa": desvios, "eventos_porta": portas,
-                      "etapas": list(etapas.values()), "lacunas": lacunas})
+                      "etapas": list(etapas.values()), "lacunas": lacunas,
+                      "perfil_id": perfil["id"] if perfil else None,
+                      "perfil_rotulo": perfil["rotulo"] if perfil else None,
+                      "perfil_acao": perfil["acao"] if perfil else None})
     return jsonable_encoder(resultado, custom_encoder={type(lote.preparado_em): utc})
 
 

@@ -1,0 +1,106 @@
+{
+  "descricao": "Perfis de falha por viagem (K-Means). Gerado por analytics/perfis_viagem.py - nao editar a mao, exceto rotulos.",
+  "gerado_em": "2026-11-30T21:25:33",
+  "k": 3,
+  "viagens_no_treino": 117,
+  "limiar_desvio_pct": 1.0,
+  "lux_porta_aberta": 300.0,
+  "features": [
+    "severidade_log",
+    "fracao_frio",
+    "pct_fora_faixa",
+    "concentracao_desvio",
+    "fracao_fora_com_porta",
+    "aberturas_por_dia",
+    "temp_desvio_c"
+  ],
+  "escala_media": [
+    2.798335,
+    0.236238,
+    19.585031,
+    0.660267,
+    0.20739,
+    1.288198,
+    1.535974
+  ],
+  "escala_desvio": [
+    1.223247,
+    0.386886,
+    21.477995,
+    0.278375,
+    0.25355,
+    1.319908,
+    0.800541
+  ],
+  "grupos": [
+    {
+      "id": 0,
+      "rotulo": "Termostato desregulado (frio)",
+      "acao_sugerida": "Revisar setpoint e calibração do termostato do baú.",
+      "centroide_padronizado": [
+        1.005716,
+        1.503219,
+        1.40954,
+        -0.174378,
+        -0.747011,
+        -0.058316,
+        0.91755
+      ],
+      "centroide": {
+        "severidade_log": 4.0286,
+        "fracao_frio": 0.8178,
+        "pct_fora_faixa": 49.8591,
+        "concentracao_desvio": 0.6117,
+        "fracao_fora_com_porta": 0.018,
+        "aberturas_por_dia": 1.2112,
+        "temp_desvio_c": 2.2705
+      }
+    },
+    {
+      "id": 1,
+      "rotulo": "Falha de refrigeração (episódio único)",
+      "acao_sugerida": "Manutenção do compressor e do sistema de refrigeração.",
+      "centroide_padronizado": [
+        0.217874,
+        -0.598622,
+        -0.364397,
+        0.847172,
+        -0.560518,
+        -0.27051,
+        0.157073
+      ],
+      "centroide": {
+        "severidade_log": 3.0648,
+        "fracao_frio": 0.0046,
+        "pct_fora_faixa": 11.7585,
+        "concentracao_desvio": 0.8961,
+        "fracao_fora_com_porta": 0.0653,
+        "aberturas_por_dia": 0.9312,
+        "temp_desvio_c": 1.6617
+      }
+    },
+    {
+      "id": 2,
+      "rotulo": "Manuseio / aberturas de porta",
+      "acao_sugerida": "Reduzir tempo de doca e número de aberturas; treinar equipe.",
+      "centroide_padronizado": [
+        -1.152456,
+        -0.52349,
+        -0.74633,
+        -0.948221,
+        1.373222,
+        0.401367,
+        -0.997327
+      ],
+      "centroide": {
+        "severidade_log": 1.3886,
+        "fracao_frio": 0.0337,
+        "pct_fora_faixa": 3.5554,
+        "concentracao_desvio": 0.3963,
+        "fracao_fora_com_porta": 0.5556,
+        "aberturas_por_dia": 1.818,
+        "temp_desvio_c": 0.7376
+      }
+    }
+  ]
+}

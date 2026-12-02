@@ -273,6 +273,9 @@ def analise_sem_dados():
         "recomendacao": RECOMENDACOES["SEM_DADOS"],
         "trechos_fora_faixa": [],
         "eventos_porta": [],
+        "perfil_id": None,
+        "perfil_rotulo": None,
+        "perfil_acao": None,
     }
 
 
@@ -297,12 +300,16 @@ def resumo_das_temperaturas(leituras, faixa):
     }
 
 
-def analisar_lote(leituras, faixa):
+def analisar_lote(leituras, faixa, fase=None):
     """
     Monta a analise completa de um lote.
 
     faixa e um dicionario com temp_min_c, temp_max_c,
     umidade_min_pct e umidade_max_pct da fruta do lote.
+
+    fase e a fase do lote (0 a 3). O perfil de falha so e atribuido na fase 3
+    (Recebido); nas outras, perfil_id, perfil_rotulo e perfil_acao vem None.
+    Sem fase (None), o perfil e atribuido sem essa restricao.
     """
     leituras = limpar_leituras(leituras)
     if not leituras:
@@ -328,4 +335,14 @@ def analisar_lote(leituras, faixa):
     )
     analise["trechos_fora_faixa"] = detectar_trechos_fora_da_faixa(leituras, piso, teto)
     analise["eventos_porta"] = detectar_eventos_porta(leituras)
+
+    # Perfil de falha (K-Means treinado em analytics/perfis_viagem.py): o
+    # nivel diz QUANTO a carga sofreu; o perfil sugere POR QUE. Import aqui
+    # dentro porque services/perfis.py importa funcoes deste modulo.
+    from services.perfis import perfil_do_lote, perfil_liberado
+
+    perfil = perfil_do_lote(leituras, faixa) if perfil_liberado(fase) else None
+    analise["perfil_id"] = perfil["id"] if perfil else None
+    analise["perfil_rotulo"] = perfil["rotulo"] if perfil else None
+    analise["perfil_acao"] = perfil["acao"] if perfil else None
     return analise

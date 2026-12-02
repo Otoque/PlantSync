@@ -179,6 +179,8 @@ Na frota, `limit` aceita 1 a 200. Para continuar, envie `cursor=...` com o `next
 
 Consultas paginadas com metadados retornam `items`, `total`, `offset` e `limit`. Listas simples usam arrays conforme o esquema interativo. Leituras incluem `analysis` e a indicação de quebra da série quando aplicável.
 
+`analysis` traz também o perfil de falha da viagem: `perfil_id`, `perfil_rotulo` e `perfil_acao`. É o grupo mais próximo do K-Means treinado em `analytics/perfis_viagem.py`, salvo em `back_end/modelos/perfis_centroides.json`. O `nivel` diz quanto a carga sofreu; o perfil sugere por quê. Os três vêm `null` enquanto o lote não estiver na fase 3 (Recebido), quando até 1% das leituras ficou fora da faixa ou quando há menos de duas leituras. O modelo foi treinado sobre viagens completas: atribuir perfil a uma viagem em andamento daria um diagnóstico que pode mudar até o recebimento. O painel exibe o perfil sempre que o campo vem preenchido. Os ids e rótulos mudam se o modelo for retreinado.
+
 Erros da aplicação usam o campo `erro`. Sessão ausente ou inválida responde `401`, acesso insuficiente `403`, recurso indisponível `404`, conflito `409` e limite de login `429` com `Retry-After`. A validação de campos é apresentada pelo handler da aplicação. Consulte o esquema para limites e campos de cada operação.
 
 Após a conversão, as rotas internas sem `/v1` respondem `410`. Os acessos públicos antigos e a consulta restrita do dispositivo são tratados pela compatibilidade prevista na migração.

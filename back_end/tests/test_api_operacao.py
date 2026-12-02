@@ -246,3 +246,35 @@ def test_laudo_emitido_preserva_revisao_apos_leitura_atrasada(operacao):
     assert [r["readingCount"] for r in obter(operacao, "lotes/1/laudo/revisoes")] == [1, 0]
     revisao = primeiro["revision"]["id"]
     assert obter(operacao, f"lotes/1/laudo/revisoes/{revisao}")["readingCount"] == 0
+
+
+def test_perfil_de_falha_so_aparece_com_o_lote_recebido(operacao):
+    # O painel le a analise por esta rota. O perfil so vem na fase 3 (Recebido).
+    from services.perfis import carregar_modelo
+
+    (lote,), viagem, fonte, compartimento, passado = criar_cenario(operacao)
+    for minuto in range(1, 16):
+        post(operacao, f"sensores/{fonte}/leituras", {"entryId": minuto,
+             "measuredAt": utc_depois(passado, 60 * minuto), "temperature": -10})
+
+    def perfil():
+        analise = obter(operacao, f"lotes/{lote['id']}/leituras")["analysis"]
+        assert analise["amostras"] == 15
+        return analise["perfil_id"], analise["perfil_rotulo"], analise["perfil_acao"]
+
+    def fase():
+        return obter(operacao, f"lotes/{lote['id']}")["phase"]
+
+    assert fase() == 0 and perfil() == (None, None, None)
+    carregar(operacao, lote, viagem, compartimento, utc_depois(passado, 1000))
+    assert fase() == 1 and perfil() == (None, None, None)
+    post(operacao, "viagens/V-1/despachar", {"effectiveAt": utc_depois(passado, 1010)})
+    assert fase() == 2 and perfil() == (None, None, None)
+    atual = obter(operacao, f"lotes/{lote['id']}")
+    post(operacao, f"lotes/{lote['id']}/receber", {"version": atual["version"],
+         "effectiveAt": utc_depois(passado, 1020)})
+    assert fase() == 3
+
+    grupos = carregar_modelo()["grupos"]
+    frio = max(grupos, key=lambda grupo: grupo["centroide"]["fracao_frio"])
+    assert perfil() == (frio["id"], frio["rotulo"], frio["acao_sugerida"])

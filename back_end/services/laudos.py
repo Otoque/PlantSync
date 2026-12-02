@@ -15,6 +15,7 @@ from services.lotes import (
     analise_para_json,
     buscar_e_analisar,
     faixa_do_lote,
+    fase_do_lote,
     leituras_do_lote,
     leituras_para_grafico,
     lote_basico_json,
@@ -64,7 +65,7 @@ def visao_publica_json(sessao, lote):
     """O que o consumidor ve. Nada de curva, temperatura ou nivel de risco."""
     fruta = sessao.get(Fruta, lote.fruta_id)
     leituras = limpar_leituras(leituras_do_lote(sessao, lote))
-    analise = analisar_lote(leituras, faixa_do_lote(lote))
+    analise = analisar_lote(leituras, faixa_do_lote(lote), fase_do_lote(lote))
     return {
         "fruta": fruta.nome,
         "produtor": lote.produtor,

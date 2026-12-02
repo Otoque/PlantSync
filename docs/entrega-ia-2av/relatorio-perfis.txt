@@ -1,0 +1,222 @@
+==============================================================================
+ PLANTSYNC - RELATORIO DE PERFIS DE FALHA POR VIAGEM (K-MEANS)
+ Projeto Integrador ADS 4o Periodo - Camada de IA, 2a unidade
+ Gerado em: 30/11/2026 21:25:39
+==============================================================================
+
+1. BASE ANALISADA
+------------------------------------------------------------------------------
+  Fonte...............................: sintetica (140 viagens, semente 7)
+  Viagens analisadas..................: 140 (uva 75, manga 65)
+  Limiar de desvio relevante..........: pct_fora_faixa > 1.0%
+  Viagens no agrupamento..............: 117
+  Viagens sem desvio (grupo -1).......: 23
+     ^ viagem sem desvio nao tem perfil de falha a classificar; mante-las
+       cria um grupo denso que puxa o modelo para 'tranquila x ruim'.
+  Features do modelo (7)..............: severidade_log, fracao_frio, pct_fora_faixa, concentracao_desvio, fracao_fora_com_porta, aberturas_por_dia, temp_desvio_c
+     ^ features de COMPOSICAO (natureza do desvio). Grandezas brutas
+       crescem juntas com a gravidade e reduziriam o modelo ao semaforo.
+     ^ agua livre NAO entra: a API nao recebe esse sensor, e treinar com
+       ela seria train/serve skew. Fica so nas colunas descritivas.
+
+2. ESCOLHA DE k
+------------------------------------------------------------------------------
+   k     inercia   silhouette
+   2       488.2      0.3981  
+   3       299.1      0.4522  <- adotado
+   4       253.0      0.4567  <- maior silhouette
+   5       217.3      0.4264  
+   6       191.1      0.3849  
+   7       164.4      0.3443  
+   8       149.9      0.2965  
+
+  Justificativa:
+  O maior silhouette ocorre em k=4 (0.4567), mas adotou-se
+  k=3 (0.4522), 1.0% abaixo do maximo.
+  Motivo: so k = 2, 3 sao estaveis sob variacao da semente (secao 3).
+  Entre eles, k=3 tem o maior silhouette (0.4522).
+  k=4 nao se sustenta: so da perfis distintos em 2 de 6 sementes;
+  nas demais, o grupo extra repete um perfil (corte por gravidade).
+  k=2 e estavel, mas em todas as sementes um dos grupos junta
+  viagens de calor e de frio (leitura 'misto', centroide com
+  fracao_frio intermediaria): causas com acoes opostas no mesmo grupo.
+  O escopo da disciplina proibe escolher a configuracao apenas pela
+  maior metrica; a escolha pesou estabilidade e interpretabilidade.
+
+3. ESTABILIDADE SOB VARIACAO DA SEMENTE (validacao)
+------------------------------------------------------------------------------
+  Sementes testadas: 1, 2, 3, 7, 11, 21.
+  Para cada semente, uma base sintetica NOVA de 140 viagens
+  e gerada, o modelo e retreinado e cada grupo recebe a leitura
+  sugerida pela regra da secao 6. Uma particao se sustenta quando
+  da k leituras diferentes; leitura repetida e corte por gravidade.
+
+   k   silhouette*  particoes que se sustentam
+   2       0.3981   6 de 6 sementes   
+   3       0.4522   6 de 6 sementes   <- adotado
+   4       0.4567   2 de 6 sementes   
+   5       0.4264   0 de 6 sementes   
+   6       0.3849   0 de 6 sementes   
+   7       0.3443   0 de 6 sementes   
+   8       0.2965   0 de 6 sementes   
+  * silhouette da base principal (secao 2).
+
+  Grupos com k=3 (valores do centroide):
+    semente  1 [ok]
+      Falha de refrigeração (episódio único)       frio 0.01  conc 0.86  porta 0.09
+      Manuseio / aberturas de porta                frio 0.04  conc 0.37  porta 0.47
+      Termostato desregulado (frio)                frio 0.93  conc 0.67  porta 0.01
+    semente  2 [ok]
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.92  porta 0.05
+      Manuseio / aberturas de porta                frio 0.03  conc 0.41  porta 0.50
+      Termostato desregulado (frio)                frio 0.87  conc 0.66  porta 0.01
+    semente  3 [ok]
+      Falha de refrigeração (episódio único)       frio 0.01  conc 0.88  porta 0.07
+      Manuseio / aberturas de porta                frio 0.06  conc 0.40  porta 0.48
+      Termostato desregulado (frio)                frio 0.91  conc 0.68  porta 0.01
+    semente  7 [ok]
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.90  porta 0.07
+      Manuseio / aberturas de porta                frio 0.03  conc 0.40  porta 0.56
+      Termostato desregulado (frio)                frio 0.82  conc 0.61  porta 0.02
+    semente 11 [ok]
+      Falha de refrigeração (episódio único)       frio 0.09  conc 0.88  porta 0.07
+      Manuseio / aberturas de porta                frio 0.03  conc 0.41  porta 0.52
+      Termostato desregulado (frio)                frio 0.88  conc 0.66  porta 0.01
+    semente 21 [ok]
+      Desvio misto (calor e frio na mesma viagem)  frio 0.14  conc 0.88  porta 0.05
+      Manuseio / aberturas de porta                frio 0.02  conc 0.35  porta 0.55
+      Termostato desregulado (frio)                frio 0.89  conc 0.65  porta 0.02
+
+  Grupos com k=4 (valores do centroide):
+    semente  1 [REPETE PERFIL]
+      Falha de refrigeração (episódio único)       frio 0.01  conc 0.86  porta 0.09
+      Manuseio / aberturas de porta                frio 0.02  conc 0.36  porta 0.48
+      Termostato desregulado (frio)                frio 0.86  conc 0.65  porta 0.01
+      Termostato desregulado (frio)                frio 0.95  conc 0.68  porta 0.01
+    semente  2 [REPETE PERFIL]
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.90  porta 0.05
+      Manuseio / aberturas de porta                frio 0.04  conc 0.54  porta 0.52
+      Manuseio / aberturas de porta                frio 0.03  conc 0.25  porta 0.49
+      Termostato desregulado (frio)                frio 0.87  conc 0.66  porta 0.01
+    semente  3 [REPETE PERFIL]
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.89  porta 0.08
+      Manuseio / aberturas de porta                frio 0.02  conc 0.41  porta 0.50
+      Termostato desregulado (frio)                frio 0.91  conc 0.65  porta 0.01
+      Termostato desregulado (frio)                frio 0.88  conc 0.65  porta 0.02
+    semente  7 [ok]
+      Desvio misto (calor e frio na mesma viagem)  frio 0.44  conc 0.29  porta 0.18
+      Falha de refrigeração (episódio único)       frio 0.00  conc 0.90  porta 0.06
+      Manuseio / aberturas de porta                frio 0.03  conc 0.41  porta 0.56
+      Termostato desregulado (frio)                frio 0.83  conc 0.66  porta 0.01
+    semente 11 [ok]
+      Desvio misto (calor e frio na mesma viagem)  frio 0.30  conc 0.33  porta 0.30
+      Falha de refrigeração (episódio único)       frio 0.09  conc 0.88  porta 0.07
+      Manuseio / aberturas de porta                frio 0.02  conc 0.44  porta 0.55
+      Termostato desregulado (frio)                frio 0.88  conc 0.68  porta 0.01
+    semente 21 [REPETE PERFIL]
+      Falha de refrigeração (episódio único)       frio 0.04  conc 0.88  porta 0.06
+      Manuseio / aberturas de porta                frio 0.02  conc 0.36  porta 0.56
+      Termostato desregulado (frio)                frio 0.93  conc 0.71  porta 0.01
+      Termostato desregulado (frio)                frio 0.56  conc 0.39  porta 0.14
+
+  Presenca de cada perfil com k=3:
+    Manuseio / aberturas de porta                6 de 6 sementes
+    Termostato desregulado (frio)                6 de 6 sementes
+    Falha de refrigeração (episódio único)       5 de 6 sementes
+    Desvio misto (calor e frio na mesma viagem)  1 de 6 sementes
+    semente 21: no lugar de 'Falha de refrigeração (episódio único)'
+      a regra leu 'Desvio misto (calor e frio na mesma viagem)'
+      (centroide: frio 0.14, conc 0.88). Um grupo perto de um
+      limiar da regra pode mudar de leitura sem que o agrupamento
+      em si tenha mudado.
+
+4. CENTROIDES NAS FEATURES DO MODELO (padronizadas, media 0 desvio 1)
+------------------------------------------------------------------------------
+   severidade_log  fracao_frio  pct_fora_faixa  concentracao_desvio  fracao_fora_com_porta  aberturas_por_dia  temp_desvio_c
+0            1.01         1.50            1.41                -0.17                  -0.75              -0.06           0.92
+1            0.22        -0.60           -0.36                 0.85                  -0.56              -0.27           0.16
+2           -1.15        -0.52           -0.75                -0.95                   1.37               0.40          -1.00
+
+5. CENTROIDES NAS GRANDEZAS ORIGINAIS (media de cada grupo)
+------------------------------------------------------------------------------
+   severidade_log  fracao_frio  pct_fora_faixa  concentracao_desvio  fracao_fora_com_porta  aberturas_por_dia  temp_desvio_c
+0            4.03         0.82           49.86                 0.61                   0.02               1.21           2.27
+1            3.06         0.00           11.76                 0.90                   0.07               0.93           1.66
+2            1.39         0.03            3.56                 0.40                   0.56               1.82           0.74
+
+  Descritivas (nao entram no modelo):
+       agua_livre_max_pct  graus_hora_acima  graus_hora_abaixo  maior_trecho_fora_min  minutos_fora_total  n_eventos_porta  minutos_porta_total  duracao_h
+grupo                                                                                                                                                     
+0                    51.6              11.5               62.0                 1215.3              1983.9              3.2                 41.1       68.2
+1                    58.4              25.2                0.3                  428.9               485.8              2.7                 30.4       73.2
+2                    53.4               3.4                0.1                   33.2               116.4              5.2                 74.7       70.4
+
+6. INTERPRETACAO DOS GRUPOS
+------------------------------------------------------------------------------
+  Leitura sugerida por regra sobre os centroides:
+    fracao_frio >= 0.5                                  -> frio
+    0.1 <= fracao_frio < 0.5                            -> misto
+    fracao_fora_com_porta >= 0.35 e concentracao < 0.6  -> manuseio
+    concentracao_desvio >= 0.6                          -> episodio unico
+    caso contrario                                      -> intermitente
+
+  G0 - Termostato desregulado (frio)  (32 viagens)
+     frio 0.82 | concentracao 0.61 | fora c/ porta 0.02 | aberturas/dia 1.2 | fora 49.9%
+     Acao sugerida: Revisar setpoint e calibração do termostato do baú.
+
+  G1 - Falha de refrigeração (episódio único)  (48 viagens)
+     frio 0.00 | concentracao 0.90 | fora c/ porta 0.07 | aberturas/dia 0.9 | fora 11.8%
+     Acao sugerida: Manutenção do compressor e do sistema de refrigeração.
+
+  G2 - Manuseio / aberturas de porta  (37 viagens)
+     frio 0.03 | concentracao 0.40 | fora c/ porta 0.56 | aberturas/dia 1.8 | fora 3.6%
+     Acao sugerida: Reduzir tempo de doca e número de aberturas; treinar equipe.
+
+  AVISO: a regra so sugere. A interpretacao final de cada grupo e da
+  equipe, conferindo os centroides e algumas viagens de cada grupo.
+
+7. CRUZAMENTO SEMAFORO x GRUPO  (resultado central)
+------------------------------------------------------------------------------
+                sem desvio  G0  G1  G2
+nivel_semaforo                        
+VERDE                   23   0   2  31
+AMARELO                  0   6  19   6
+LARANJA                  0  11  23   0
+VERMELHO                 0  15   4   0
+  VERDE    :  33 viagens em 2 perfil(is) -> G1 6%, G2 94%
+  AMARELO  :  31 viagens em 3 perfil(is) -> G0 19%, G1 61%, G2 19%
+  LARANJA  :  34 viagens em 2 perfil(is) -> G0 32%, G1 68%
+  VERMELHO :  19 viagens em 2 perfil(is) -> G0 79%, G1 21%
+
+  Niveis do semaforo com mais de um perfil: 4 de 4 (VERDE, AMARELO, LARANJA, VERMELHO)
+  O cruzamento NAO e diagonal: o mesmo nivel de risco reune viagens com
+  causas diferentes. O agrupamento acrescenta informacao ao semaforo.
+
+8. APLICACAO NO PLANTSYNC
+------------------------------------------------------------------------------
+  - O modelo treinado vai para back_end/modelos/perfis_centroides.json
+    (media e desvio da padronizacao + centroides de cada grupo).
+  - A API (services/perfis.py) recalcula as mesmas 7 features de um lote
+    em Python puro, padroniza com a media e o desvio do JSON e atribui o
+    grupo do centroide mais proximo (distancia euclidiana).
+  - analisar_lote() devolve perfil_id e perfil_rotulo ao lado do nivel do
+    semaforo: o nivel diz QUANTO, o perfil sugere POR QUE e qual acao
+    corretiva priorizar (manutencao, termostato ou manuseio na doca).
+  - Todas as features do modelo sao calculaveis com o que a API recebe
+    (temperatura e luminosidade). Agua livre ficou de fora por isso.
+
+9. LIMITACOES
+------------------------------------------------------------------------------
+  - Base SINTETICA: os perfis refletem as hipoteses do gerador. Precisam
+    ser retreinados e reinterpretados com viagens reais.
+  - Silhouette ~0.45: os grupos se tocam, nao sao nuvens isoladas.
+    Viagens de fronteira podem trocar de grupo com pequenas variacoes.
+  - O K-Means supoe grupos aproximadamente esfericos e de tamanho
+    parecido, e exige k definido antes do treino.
+  - A estabilidade (secao 3) foi medida em bases sinteticas do mesmo
+    gerador; com dados reais ela precisa ser medida de novo.
+  - Os grupos descrevem o passado da viagem; nao preveem falha e nao
+    substituem o semaforo, que continua sendo a regra de decisao.
+  - Sem o registro da perda real no destino nao da para medir o prejuizo
+    de cada perfil nem validar que a acao sugerida reduz perdas.
+==============================================================================
