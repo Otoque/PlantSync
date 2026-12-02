@@ -4,12 +4,13 @@ const phases = {0:'Preparação',1:'Aguardando despacho',2:'Em trânsito',3:'Rec
 const temperature = value => value == null ? '—' : `${number(value)} °C`;
 const readingDate = reading => Date.parse(reading.data_hora);
 
-export function readingsTable(items, lot) {
+export function readingsTable(items, lot, publicView=false) {
   const ordered = (items || []).slice().sort((a,b) => readingDate(b) - readingDate(a));
-  return table(['Horário','Temperatura','Umidade','Origem','Etapa','Condição'], ordered.map(reading => {
+  const headers = ['Horário','Temperatura','Umidade',...(publicView ? [] : ['Origem']),'Etapa','Condição'];
+  return table(headers, ordered.map(reading => {
     const value = reading.temperatura_c;
     const flag = value == null || lot.range?.[0] == null || lot.range?.[1] == null ? '—' : value < lot.range[0] ? 'Abaixo da faixa' : value > lot.range[1] ? 'Acima da faixa' : 'Dentro da faixa';
-    return `<tr><td>${date(reading.data_hora)}</td><td>${temperature(value)}</td><td>${reading.umidade_pct == null ? '—' : `${number(reading.umidade_pct)}%`}</td><td>${esc(reading.fonte || '—')}<small>${esc(reading.ambiente)}</small></td><td>${esc(phases[reading.fase] || reading.fase || '—')}</td><td>${esc(flag)}</td></tr>`;
+    return `<tr><td>${date(reading.data_hora)}</td><td>${temperature(value)}</td><td>${reading.umidade_pct == null ? '—' : `${number(reading.umidade_pct)}%`}</td>${publicView ? '' : `<td>${esc(reading.fonte || '—')}<small>${esc(reading.ambiente)}</small></td>`}<td>${esc(phases[reading.fase] || reading.fase || '—')}</td><td>${esc(flag)}</td></tr>`;
   }), 'Nenhuma leitura registrada para este recorte.');
 }
 
@@ -65,7 +66,7 @@ function graphData(selected, lot) {
   return [{label:'Temperatura',data:values,borderColor:'#245b43',backgroundColor:'#245b43',borderWidth:2,pointRadius:values.length > 200 ? 0 : 2,pointHoverRadius:5,spanGaps:false,order:1}, ...limits, ...extrema];
 }
 
-export function drawReadings(items, events, lot) {
+export function drawReadings(items, events, lot, {publicView=false, initialPeriod='all'}={}) {
   const target = document.getElementById('readings-chart');
   const readings = items.filter(item => Number.isFinite(readingDate(item))).sort((a,b) => readingDate(a)-readingDate(b));
   if (!readings.length) {
@@ -77,6 +78,7 @@ export function drawReadings(items, events, lot) {
   const container = target.querySelector('#reading-graph');
   const type = target.querySelector('#reading-range');
   const period = target.querySelector('#reading-period');
+  period.value = initialPeriod;
   const customPeriod = target.querySelector('#custom-period');
   const startField = target.querySelector('#reading-start');
   const endField = target.querySelector('#reading-end');
@@ -90,14 +92,15 @@ export function drawReadings(items, events, lot) {
     const start = custom ? (startField.value ? Date.parse(startField.value) : -Infinity) : period.value === 'all' ? -Infinity : readingDate(stage.at(-1))-Number(period.value)*3600000;
     const selected = stage.filter(item => readingDate(item) >= start && readingDate(item) <= end);
     const values = selected.map(item => item.temperatura_c).filter(Number.isFinite);
-    target.querySelector('#reading-alternative').innerHTML = readingsTable(selected,lot);
+    target.querySelector('#reading-alternative').innerHTML = readingsTable(selected,lot,publicView);
     if (!values.length) {
       container.innerHTML = empty(start > end ? 'Escolha um horário final posterior ao inicial.' : 'Nenhuma medição de temperatura neste período.');
       return;
     }
     const minimum = Math.min(...values);
     const maximum = Math.max(...values);
-    container.innerHTML = `<div class="chart-box"><canvas role="img" aria-label="Temperaturas registradas no lote, limites e eventos"></canvas></div><div class="chart-sub"><span>Mínima <strong>${temperature(minimum)}</strong></span><span>Máxima <strong>${temperature(maximum)}</strong></span><span>${values.length} ${values.length === 1 ? 'medição' : 'medições'}</span></div>`;
+    const chartDescription = `Gráfico de temperaturas: ${values.length} ${values.length === 1 ? 'medição' : 'medições'}. Mínima ${temperature(minimum)}; máxima ${temperature(maximum)}. Consulte os valores e horários em “Ver dados do gráfico em tabela”.`;
+    container.innerHTML = `<div class="chart-box" role="img" aria-label="${esc(chartDescription)}"><canvas aria-hidden="true"></canvas></div><div class="chart-sub"><span>Mínima <strong>${temperature(minimum)}</strong></span><span>Máxima <strong>${temperature(maximum)}</strong></span><span>${values.length} ${values.length === 1 ? 'medição' : 'medições'}</span></div>`;
     if (!globalThis.Chart) {
       container.querySelector('.chart-box').innerHTML = empty('Gráfico indisponível. Os dados estão na tabela abaixo.');
       return;
@@ -132,7 +135,7 @@ function trajectorySegments(points) {
   return segments;
 }
 
-export function drawMap(trip, result, error, showPositions=false) {
+export function drawMap(trip, result, error, showPositions=false, historical=false, viewport=null) {
   const container = document.getElementById('route-map');
   const state = document.getElementById('map-state');
   const tableContainer = document.getElementById('position-list');
@@ -142,22 +145,30 @@ export function drawMap(trip, result, error, showPositions=false) {
     tableContainer.innerHTML = `<details class="section-space"><summary>Ver posições em tabela</summary>${table(['Horário','Latitude','Longitude','Precisão','Fonte'], points.slice().reverse().map(point => `<tr><td>${date(point.measuredAt)}</td><td>${esc(point.latitude)}</td><td>${esc(point.longitude)}</td><td>${point.accuracy == null ? '—' : `${number(point.accuracy)} m`}</td><td>${esc(point.source === 'celular' ? 'Celular' : point.source === 'externa' ? 'Sistema externo' : point.source || '—')}</td></tr>`))}</details>`;
   }
   const latest = trip.latestPosition || points.at(-1);
-  const locationMessage = error || (latest ? `Última posição em ${date(latest.measuredAt)}` : 'Nenhuma posição registrada para esta viagem.');
-  state.textContent = [locationMessage, latest && Date.now()-Date.parse(latest.measuredAt)>900000 ? 'Sem atualização nos últimos 15 min' : '', plan.length > 1 ? 'Linha tracejada: percurso planejado' : '', points.length > 1 ? 'Linha contínua: posições registradas' : ''].filter(Boolean).join(' · ');
-  if ((!points.length && plan.length < 2) || !globalThis.L) {
+  const locationMessage = error || (latest ? `${historical ? 'Última posição do percurso concluído' : 'Última posição'} em ${date(latest.measuredAt)}` : 'Nenhuma posição registrada para esta viagem. Inicie o rastreio no celular ou configure uma fonte externa.');
+  const mapMessage = [locationMessage, !points.length && plan.length<2 ? 'Base regional do Brasil apenas para referência; não representa a posição da carga.' : '', !historical && latest && Date.now()-Date.parse(latest.measuredAt)>900000 ? 'Sem atualização nos últimos 15 min' : '', plan.length > 1 ? 'Linha tracejada: percurso planejado' : '', points.length > 1 ? 'Linha contínua: posições registradas' : ''].filter(Boolean).join(' · ');
+  state.textContent = mapMessage;
+  if (!globalThis.L) {
     container.hidden = true;
+    state.textContent += ' · Mapa indisponível: não foi possível carregar a biblioteca do mapa.';
     return;
   }
+  container.hidden = false;
   const L = globalThis.L;
   const map = L.map(container,{scrollWheelZoom:false,zoomAnimation:false,fadeAnimation:false,markerZoomAnimation:false});
   const base = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
     maxZoom:19,
     referrerPolicy:'strict-origin-when-cross-origin',
     attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'
-  }).addTo(map);
-  base.on('tileerror',()=>{
-    state.textContent = locationMessage + ' · Base cartográfica indisponível; consulte as posições em tabela.';
   });
+  let erroNaCarga = false;
+  base.on('loading',()=>{ erroNaCarga = false; });
+  base.on('tileerror',()=>{
+    erroNaCarga = true;
+    state.textContent = locationMessage + (points.length ? ' · Base cartográfica indisponível; consulte as posições em tabela.' : ' · Base cartográfica indisponível. Ainda não há posições da carga para listar.');
+  });
+  base.on('load',()=>{ if (!erroNaCarga) state.textContent = mapMessage; });
+  base.addTo(map);
   const layer = L.featureGroup().addTo(map);
   if (plan.length > 1) L.polyline(plan,{color:'#a36a30',dashArray:'6 8',weight:3}).addTo(layer);
   for (const {coords} of trajectorySegments(points)) {
@@ -170,6 +181,10 @@ export function drawMap(trip, result, error, showPositions=false) {
     tooltip.textContent = `Última posição · ${date(last.measuredAt)}${last.accuracy == null ? '' : ` · ${number(last.accuracy)} m`}`;
     L.circleMarker(coordinates(last),{radius:6,color:'#fff',weight:2,fillColor:'#245b43',fillOpacity:1}).bindTooltip(tooltip).addTo(layer);
   }
-  map.fitBounds(layer.getBounds(),{padding:[24,24],maxZoom:13});
-  return () => { map.stop(); map.remove(); };
+  if (layer.getBounds().isValid()) map.fitBounds(layer.getBounds(),{padding:[24,24],maxZoom:13});
+  else map.setView([-14.2,-51.9],3);
+  if (viewport) map.setView(viewport.center,viewport.zoom);
+  const cleanup = () => { map.stop(); map.remove(); };
+  cleanup.viewport = () => ({center:[map.getCenter().lat,map.getCenter().lng],zoom:map.getZoom()});
+  return cleanup;
 }

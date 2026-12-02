@@ -272,3 +272,30 @@ class RevisaoLaudo(Base):
     emitido_em: Mapped[datetime]
     motivo: Mapped[str]
     documento: Mapped[dict] = mapped_column(JSON)
+
+
+class ArquivoCadastro(Base):
+    """Tombstone aditivo: mantém a identidade e o retrato anteriores ao arquivo."""
+    __tablename__ = "operacao_cadastros_arquivados"
+    tipo: Mapped[str] = mapped_column(primary_key=True)
+    recurso_id: Mapped[str] = mapped_column(primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id"), index=True)
+    documento: Mapped[dict] = mapped_column(JSON)
+    arquivado_em: Mapped[datetime]
+
+
+class EventoCadastro(Base):
+    __tablename__ = "operacao_eventos_cadastro"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tipo: Mapped[str] = mapped_column(index=True)
+    recurso_id: Mapped[str] = mapped_column(index=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id"), index=True)
+    autor_id: Mapped[int] = mapped_column(ForeignKey("contas.id"))
+    autor_nome: Mapped[str]
+    empresa_nome: Mapped[str]
+    acao: Mapped[str]
+    motivo: Mapped[str]
+    efetivo_em: Mapped[datetime]
+    registrado_em: Mapped[datetime]
+    anterior: Mapped[dict] = mapped_column(JSON)
+    atual: Mapped[dict] = mapped_column(JSON)

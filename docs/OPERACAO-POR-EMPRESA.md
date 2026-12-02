@@ -57,6 +57,8 @@ O hardware do projeto precisa manter o modelo correto da placa, o GPIO do DHT11 
 
 ## Localização no celular
 
+Consulte o [passo a passo do GPS e HTTPS local](RASTREIO-NO-CELULAR.md) para preparar o celular, recuperar envios e testar o percurso real.
+
 Abra a viagem com a conta responsável e inicie o rastreamento. A aplicação pede permissão ao navegador e informa envio, erro e última atualização. O rastreio permanece associado à viagem enquanto a pessoa usa as telas da mesma empresa. Encerrar, trocar de empresa ou sair da conta precisa encerrar a fonte correspondente.
 
 No celular, utilize uma origem segura para a aplicação, com HTTPS e certificado aceito no dispositivo. Um endereço HTTP do computador na rede local pode servir páginas e QRs, mas a captura de localização depende das regras de segurança do navegador. [Especificação de geolocalização do W3C](https://www.w3.org/TR/geolocation/)

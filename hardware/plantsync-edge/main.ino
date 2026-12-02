@@ -32,6 +32,9 @@
  */
 
 #include <WiFi.h>
+#include <WiFiMulti.h>
+#include <esp_wifi.h>
+#include <string.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include "DHT.h"
@@ -94,6 +97,11 @@ const unsigned long INTERVALO_LEITURA = 5000UL;   // amostragem local
 const unsigned long INTERVALO_UPDATE  = 20000UL;  // envio (cota ThingSpeak 15s)
 const unsigned long INTERVALO_PISCA   = 500UL;    // blink do LED em alerta
 
+const unsigned long INTERVALO_RETRY_WIFI = 20000UL; // espera apos cada tentativa
+const uint32_t TEMPO_CONEXAO_WIFI = 5000UL; // associacao, alem da varredura
+WiFiMulti wifiMulti;
+unsigned long ultimaTentativaWiFi = 0;
+
 unsigned long ultimaLeitura      = 0;
 unsigned long ultimaAtualizacao  = 0;
 unsigned long ultimoPisca        = 0;
@@ -151,10 +159,11 @@ void setup() {
 void loop() {
   unsigned long agora = millis();
 
-  // Reconexao automatica de rede (herdado do prototipo original)
+  // Retentar apenas desconectado, com temporizador independente do envio.
   if (WiFi.status() != WL_CONNECTED &&
-      agora - ultimaAtualizacao >= INTERVALO_UPDATE) {
+      agora - ultimaTentativaWiFi >= INTERVALO_RETRY_WIFI) {
     conectarWiFi();
+    agora = millis();
   }
 
   if (agora - ultimaLeitura >= INTERVALO_LEITURA) {
@@ -348,28 +357,107 @@ void enviarDadosTelemetria() {
 // ===========================================================================
 //  INFRAESTRUTURA
 // ===========================================================================
+bool validarSegurancaWiFi() {
+  wifi_ap_record_t ap;
+  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return false;
+#ifdef PLANTSYNC_WIFI_MULTIRREDE
+  for (const RedeWiFi &rede : REDES_WIFI) {
+    if (rede.ssid == nullptr || rede.ssid[0] == '\0' ||
+        strlen(rede.ssid) > 31 || (rede.senha != nullptr && strlen(rede.senha) > 63)) continue;
+    if (strcmp(reinterpret_cast<const char*>(ap.ssid), rede.ssid) == 0) {
+      // Uma rede aberta so e aceita quando a configuracao nao exige senha.
+      return ap.authmode != WIFI_AUTH_OPEN || rede.senha == nullptr || rede.senha[0] == '\0';
+    }
+  }
+  return false;
+#else
+  return strcmp(reinterpret_cast<const char*>(ap.ssid), WIFI_SSID) == 0 &&
+         (ap.authmode != WIFI_AUTH_OPEN || WIFI_PASSWORD[0] == '\0');
+#endif
+}
+
 void conectarWiFi() {
-  Serial.print("Conectando ao Wi-Fi: ");
-  Serial.println(WIFI_SSID);
+  // Nao varrer nem trocar de rede enquanto o enlace atual estiver ativo.
+  if (WiFi.status() == WL_CONNECTED) return;
 
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-  int tentativas = 0;
-  while (WiFi.status() != WL_CONNECTED && tentativas < 20) {
-    delay(500);   // bloqueio tolerado apenas no bootstrap de rede
-    Serial.print(".");
-    tentativas++;
+  static bool wifiPreparado = false;
+  if (!wifiPreparado) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(false);
+#ifdef PLANTSYNC_WIFI_MULTIRREDE
+    wifiMulti.setAllowOpenAP(false);
+    wifiMulti.setConnectionTestCallbackFunc(validarSegurancaWiFi);
+#endif
+    wifiPreparado = true;
   }
 
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("\nWi-Fi conectado com sucesso!");
+#ifdef PLANTSYNC_WIFI_MULTIRREDE
+  static size_t proximaRede = 0;
+  static size_t redesCadastradas = 0;
+  const size_t totalRedes = sizeof(REDES_WIFI) / sizeof(REDES_WIFI[0]);
+  while (proximaRede < totalRedes) {
+    const RedeWiFi &rede = REDES_WIFI[proximaRede];
+    if (rede.ssid == nullptr || rede.ssid[0] == '\0') {
+      proximaRede++;
+      continue;
+    }
+    if (strlen(rede.ssid) > 31 || (rede.senha != nullptr && strlen(rede.senha) > 63)) {
+      Serial.println("[WI-FI ] Entrada ignorada: limite multirrede de SSID 31/senha 63 bytes.");
+      proximaRede++;
+      continue;
+    }
+    if (!wifiMulti.addAP(rede.ssid, rede.senha)) {
+      Serial.println("[WI-FI ] Cadastro falhou; sera repetido na proxima tentativa.");
+      break; // Nao avancar nem duplicar as redes ja aceitas.
+    }
+    redesCadastradas++;
+    proximaRede++;
+  }
+  if (redesCadastradas == 0) {
+    Serial.println("[WI-FI ] Nenhuma rede valida cadastrada; sem varredura.");
+    ultimaTentativaWiFi = millis();
+    return;
+  }
+  Serial.println("[WI-FI ] Buscando uma rede cadastrada...");
+  // Priorizar visiveis evita sondar ocultas quando ja existe uma candidata.
+  uint8_t resultado = wifiMulti.run(TEMPO_CONEXAO_WIFI, false);
+  if (resultado != WL_CONNECTED) {
+    WiFi.disconnect(false, false);
+    // Ocultas podem exigir varias associacoes, cada uma com espera finita.
+    resultado = wifiMulti.run(TEMPO_CONEXAO_WIFI, true);
+  }
+#else
+  // Preserva os limites e a busca de SSID oculto do WiFi.begin() original.
+  Serial.println("[WI-FI ] Conectando a rede configurada...");
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  unsigned long inicio = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - inicio < TEMPO_CONEXAO_WIFI) {
+    delay(10);
+  }
+  uint8_t resultado = WiFi.status();
+#endif
+
+  if (resultado == WL_CONNECTED && validarSegurancaWiFi()) {
+#ifdef PLANTSYNC_WIFI_MULTIRREDE
+    for (size_t indice = 0; indice < sizeof(REDES_WIFI) / sizeof(REDES_WIFI[0]); indice++) {
+      if (REDES_WIFI[indice].ssid != nullptr && WiFi.SSID() == REDES_WIFI[indice].ssid) {
+        Serial.printf("[WI-FI ] Rede cadastrada #%u conectada.\n", static_cast<unsigned>(indice + 1));
+        break;
+      }
+    }
+#else
+    Serial.println("[WI-FI ] Rede cadastrada #1 conectada.");
+#endif
     Serial.print("Endereco IP: ");
     Serial.println(WiFi.localIP());
     Serial.printf("Qualidade do enlace (RSSI): %d dBm\n", WiFi.RSSI());
   } else {
-    Serial.println("\nFalha ao conectar. Nova tentativa no proximo ciclo.");
+    // Interromper tambem a associacao pendente: ela nao pode concluir sem validacao.
+    WiFi.disconnect(false, false);
+    Serial.println("[WI-FI ] Sem conexao validada. Nova tentativa em 20 segundos.");
   }
+  // Contar o intervalo a partir do fim evita tentativas seguidas apos timeout.
+  ultimaTentativaWiFi = millis();
 }
 
 void atualizarLedAlerta(unsigned long agora) {

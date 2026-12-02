@@ -7,13 +7,13 @@ from secrets import token_hex
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select, update
 
-from models.operacao import FontePosicao, LoteOperacional, Parada, Permanencia, PosicaoViagem, Viagem
+from models.operacao import CompartilhamentoLote, FontePosicao, LoteOperacional, Parada, Permanencia, PosicaoViagem, Viagem
 from security.audit_log import log_security_block
 from services.acessos import exigir
 from services.datas import agora_utc
 from services.operacao import mover, obter_fluxo, papel_permitido, permanencias
 from services.operacao_acesso import (
-    conferir_versao, concessao, efetivo, erro, escopo, exigir_escopo, identificar, lotes_visiveis,
+    comp_ativo, conferir_versao, concessao, efetivo, erro, escopo, exigir_escopo, identificar, lotes_visiveis,
     registrar_evento, utc,
 )
 from services.operacao_monitoramento import ocorrencia
@@ -23,11 +23,55 @@ def viagem_propria(ctx, viagem):
     return viagem.empresa_id == ctx.empresa.id and ctx.papel != "cliente"
 
 
-def lotes_da_rota(sessao, ctx, viagem):
+class LotesPrecarregados:
+    """Cache de uma requisição, criado exclusivamente pela consulta autorizada.
+
+    Não recebe linhas do chamador e não pode ser reutilizado em outro contexto
+    ou sessão. As concessões ativas são carregadas somente para os lotes já
+    autorizados; consultar/rota e expiração continuam verificados ao utilizá-las.
+    """
+
+    def __init__(self, sessao, ctx):
+        self._sessao, self._ctx = sessao, ctx
+        self._por_viagem = {}
+        lotes = lotes_visiveis(sessao, ctx)
+        for lote in lotes:
+            self._por_viagem.setdefault(lote.viagem_id, []).append(lote)
+        compartilhados = [lote.id for lote in lotes
+                          if lote.empresa_id != ctx.empresa.id or ctx.papel == "cliente"]
+        self._concessoes = {comp.lote_id: comp for comp in sessao.scalars(select(CompartilhamentoLote).where(
+            CompartilhamentoLote.lote_id.in_(compartilhados), CompartilhamentoLote.empresa_id == ctx.empresa.id,
+            *comp_ativo(agora_utc()),
+        ))} if compartilhados else {}
+
+    def ids_viagens(self):
+        return {identificador for identificador in self._por_viagem if identificador is not None}
+
+    def obter(self, sessao, ctx, viagem):
+        if sessao is not self._sessao or ctx is not self._ctx:
+            raise ValueError("O cache de lotes pertence a outra sessão ou contexto.")
+        return self._por_viagem.get(viagem.id, ())
+
+    def concessao(self, lote):
+        if lote.empresa_id == self._ctx.empresa.id and self._ctx.papel != "cliente":
+            return None
+        comp = self._concessoes.get(lote.id)
+        if (comp is None or comp.aceito_em is None or comp.revogado_em is not None or
+                comp.expira_em <= agora_utc() or "consultar" not in comp.direitos):
+            erro(404, "Lote indisponível.")
+        return comp
+
+
+def lotes_da_rota(sessao, ctx, viagem, lotes_precarregados=None):
     if ctx.integracao and ctx.integracao.recurso_tipo == "viagem" and viagem_propria(ctx, viagem):
         return []
-    return [(lote, comp) for lote in lotes_visiveis(sessao, ctx, viagem_id=viagem.id)
-            if not (comp := concessao(sessao, ctx, lote)) or "rota" in comp.direitos]
+    if lotes_precarregados is not None and type(lotes_precarregados) is not LotesPrecarregados:
+        raise ValueError("Use um cache criado pela consulta de lotes autorizados.")
+    candidatos = (lotes_precarregados.obter(sessao, ctx, viagem) if lotes_precarregados is not None
+                  else lotes_visiveis(sessao, ctx, viagem_id=viagem.id))
+    obter_concessao = lotes_precarregados.concessao if lotes_precarregados is not None else lambda lote: concessao(sessao, ctx, lote)
+    return [(lote, comp) for lote in candidatos
+            if not (comp := obter_concessao(lote)) or "rota" in comp.direitos]
 
 
 def viagem_acessivel(sessao, ctx, codigo, permissao="consultar", escrita=False):
@@ -42,6 +86,11 @@ def viagem_acessivel(sessao, ctx, codigo, permissao="consultar", escrita=False):
             user_id=ctx.conta.id if ctx.conta else None,
             resource_id=codigo,
         )
+        erro(404, "Viagem indisponível.")
+    from services.cadastros import arquivo, exigir_ativo
+    if escrita:
+        exigir_ativo(sessao, "viagem", viagem.id)
+    if arquivo(sessao, "viagem", viagem.id) and not viagem_propria(ctx, viagem):
         erro(404, "Viagem indisponível.")
     proprie = viagem_propria(ctx, viagem)
     if not proprie and (escrita or not lotes_da_rota(sessao, ctx, viagem)):
@@ -58,6 +107,8 @@ def viagem_acessivel(sessao, ctx, codigo, permissao="consultar", escrita=False):
 def nova_viagem(sessao, ctx, dados):
     codigo = dados.get("id") or f"V-{token_hex(4).upper()}"
     exigir_escopo(ctx, "viagem", codigo)
+    if sessao.scalar(select(Viagem.id).where(Viagem.codigo == codigo)):
+        erro(409, "O código de viagem já foi utilizado; gere outro.")
     viagem = Viagem(
         empresa_id=ctx.empresa.id, codigo=codigo, veiculo=dados["vehicle"],
         transportadora=dados["carrier"], responsavel=dados["responsible"], origem=dados.get("origin", ""),
@@ -67,6 +118,8 @@ def nova_viagem(sessao, ctx, dados):
     sessao.flush()
     for ordem, parada in enumerate(dados.get("stops", []), 1):
         sessao.add(Parada(viagem_id=viagem.id, ordem=ordem, nome=parada["name"]))
+    from services.cadastros import auditar, retrato
+    auditar(sessao, ctx, "viagem", viagem, "criar", "Cadastro inicial", {}, retrato(viagem))
     return viagem
 
 
@@ -166,7 +219,8 @@ def listar_viagens(sessao, ctx, offset, limit):
     filtros = [Viagem.id.in_(ids_compartilhados)]
     if ctx.papel != "cliente":
         filtros.append(Viagem.empresa_id == ctx.empresa.id)
-    consulta = select(Viagem).where(or_(*filtros)).order_by(Viagem.id.desc())
+    from services.cadastros import filtro_ativos
+    consulta = select(Viagem).where(or_(*filtros), filtro_ativos(Viagem, "viagem")).order_by(Viagem.id.desc())
     viagens = [viagem for viagem in sessao.scalars(consulta)
                if escopo(ctx, "viagem", viagem.codigo) and
                (viagem_propria(ctx, viagem) or lotes_da_rota(sessao, ctx, viagem))]

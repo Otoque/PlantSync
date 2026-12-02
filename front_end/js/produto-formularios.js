@@ -1,5 +1,5 @@
 import {api, key, list, lotPath, post, publicConfig, publicUrl, session, setSession, tripPath} from './produto-api.js';
-import {button, date, empty, esc, info, number, table, tag, toast} from './produto.js';
+import {button, date, empty, filterControl, esc, info, number, table, tag, toast} from './produto.js';
 
 const formRoles = [['administrador','Administrador'],['gestor','Gestor'],['cliente','Cliente']];
 const accessLabels = {consultar:'Consultar',operar:'Operar',receber:'Registrar recebimento',rota:'Consultar rota',laudo:'Consultar laudo',compartilhar:'Compartilhar',etiquetas:'Gerar etiquetas',administrar:'Administrar',integrar:'Integrar'};
@@ -176,8 +176,8 @@ function rangeData(values) {
 
 function editLot(modal,lot,refresh) {
   showForm(modal,{title:'Editar lote',description:`Lote ${lot.id}`,
-    fields:input('Variedade','variety',{value:lot.variety})+input('Cliente','client',{value:lot.client,required:true})+input('Destino','destination',{value:lot.destination,required:true})+select('Tipo de destino','destinationType',destinations,{value:lot.destinationType})+input('Produtor','producer',{value:lot.producer,required:true})+input('Origem','origin',{value:lot.origin})+input('Caixas','boxes',{type:'number',value:lot.boxes,attrs:'min="1" step="1"',inline:true})+input('Peso (kg)','weightKg',{type:'number',value:lot.weightKg,attrs:'min="0.01" step="0.01"',inline:true}) + rangeFields(),
-    perform:values=>patch(lotPath(lot.id),{version:lot.version,variety:values.variety,client:values.client,destination:values.destination,destinationType:values.destinationType,producer:values.producer,origin:values.origin,boxes:toNumber(values.boxes) ?? null,weightKg:toNumber(values.weightKg) ?? null,...rangeData(values)}),after:refresh});
+    fields:input('Variedade','variety',{value:lot.variety})+input('Cliente','client',{value:lot.client,required:true})+input('Destino','destination',{value:lot.destination,required:true})+select('Tipo de destino','destinationType',destinations,{value:lot.destinationType})+input('Produtor','producer',{value:lot.producer,required:true})+input('Origem','origin',{value:lot.origin})+input('Caixas','boxes',{type:'number',value:lot.boxes,attrs:'min="1" step="1"',inline:true})+input('Peso (kg)','weightKg',{type:'number',value:lot.weightKg,attrs:'min="0.01" step="0.01"',inline:true}) + rangeFields().replace('name="reason"','name="rangeReason"') + note('Motivo da edição','reason',true),
+    perform:values=>patch(lotPath(lot.id),{version:lot.version,variety:values.variety,client:values.client,destination:values.destination,destinationType:values.destinationType,producer:values.producer,origin:values.origin,boxes:toNumber(values.boxes) ?? null,weightKg:toNumber(values.weightKg) ?? null,...rangeData({...values,reason:trim(values.rangeReason) || values.reason}),reason:trim(values.reason)}),after:()=>refresh()});
 }
 
 const moveNames = {preparar:'Registrar preparação',carregar:'Registrar carregamento',despachar:'Confirmar despacho',receber:'Registrar recebimento',retornar:'Retornar fase','validar-despacho':'Validar despacho','confirmar-transferencia':'Confirmar transferência'};
@@ -195,7 +195,7 @@ async function moveLot(modal,lot,action,refresh) {
     fields:(loading || chamber ? select(loading ? 'Compartimento' : 'Câmara fria','environmentId',objOptions(validEnvironments)) : '')
       + (loading ? select('Viagem','tripId',validTrips.map(item=>[item.id,[item.id,item.vehicle].filter(Boolean).join(' · ')])) + '<div class="field full" id="stop-picker"></div>' : '')
       + (shares.some(item=>item.status==='aceito') ? select('Transferir responsabilidade','responsibleCompanyId',shares.filter(item=>item.status==='aceito').map(item=>[item.companyId,item.company]),{required:false,placeholder:'Seguir configuração do fluxo'}) : '') + effectiveAt() + note(reasonsRequired ? 'Justificativa' : 'Observação (opcional)','reason',reasonsRequired),
-    perform:values=>post(`${lotPath(lot.id)}/${action}`,{version:lot.version,effectiveAt:toDate(values.effectiveAt),environmentId:toNumber(values.environmentId),tripId:trim(values.tripId),stopId:toNumber(values.stopId),responsibleCompanyId:toNumber(values.responsibleCompanyId),reason:trim(values.reason)}),after:refresh,done:'Movimentação registrada.'});
+    perform:values=>post(`${lotPath(lot.id)}/${action}`,{version:lot.version,effectiveAt:toDate(values.effectiveAt),environmentId:toNumber(values.environmentId),tripId:trim(values.tripId),stopId:toNumber(values.stopId),responsibleCompanyId:toNumber(values.responsibleCompanyId),reason:trim(values.reason)}),after:()=>refresh(),done:'Movimentação registrada.'});
   if (loading) form.elements.tripId.addEventListener('change',()=>{
     const trip = validTrips.find(item=>String(item.id)===form.elements.tripId.value);
     form.querySelector('#stop-picker').innerHTML = list(trip?.stops).length ? select('Parada de destino','stopId',objOptions(trip.stops),{required:false,placeholder:'Sem parada definida'}) : '';
@@ -204,13 +204,13 @@ async function moveLot(modal,lot,action,refresh) {
 
 function newTrip(modal,refresh) {
   showForm(modal,{title:'Nova viagem',description:'Deixe o código vazio para gerar automaticamente. Se preencher, use V- seguido de letras maiúsculas, números ou hífens, como V-001.',fields:input('Código da viagem (opcional)','id',{attrs:'placeholder="V-001" maxlength="34" pattern="V-[A-Z0-9][A-Z0-9\\-]{0,31}" title="Use V- seguido de letras maiúsculas, números ou hífens. Exemplo: V-001."'}) + input('Veículo','vehicle',{required:true}) + input('Transportadora','carrier',{required:true}) + input('Responsável','responsible',{required:true}) + input('Origem','origin') + note('Paradas de destino (uma por linha)','stops',true) + select('Fonte de localização','source',[['celular','Celular'],['externa','Sistema externo']],{required:false,placeholder:'Definir depois'}),
-    perform:values=>post('/viagens',{id:trim(values.id),vehicle:values.vehicle.trim(),carrier:values.carrier.trim(),responsible:values.responsible.trim(),origin:trim(values.origin),stops:values.stops.split('\n').map(name=>name.trim()).filter(Boolean).map(name=>({name})),source:trim(values.source)}),after:refresh,done:'Viagem cadastrada.'});
+    perform:values=>post('/viagens',{id:trim(values.id),vehicle:values.vehicle.trim(),carrier:values.carrier.trim(),responsible:values.responsible.trim(),origin:trim(values.origin),stops:values.stops.split('\n').map(name=>name.trim()).filter(Boolean).map(name=>({name})),source:trim(values.source)}),after:()=>refresh(),done:'Viagem cadastrada.'});
 }
 
 function shareLot(modal,lot,refresh) {
   showForm(modal,{title:'Compartilhar lote',description:'Informe pelo menos um acesso e o identificador da empresa convidada.',
     fields:input('Identificador da empresa','companyId',{type:'number',required:true,attrs:'min="1" step="1"'}) + `<div class="field full">${['consultar','laudo','receber','rota','operar'].map(right=>choose(accessLabels[right],'rights',right==='consultar',right)).join('')}</div>` + input('Válido até (opcional)','expiresAt',{type:'datetime-local'}) + input('Início do acesso aos dados (opcional)','from',{type:'datetime-local'}) + input('Fim do acesso aos dados (opcional)','to',{type:'datetime-local'}),
-    perform:(values,data)=>post(`${lotPath(lot.id)}/compartilhamentos`,{companyId:toNumber(values.companyId),rights:data.getAll('rights'),expiresAt:toDate(values.expiresAt),from:toDate(values.from),to:toDate(values.to)}),after:refresh,done:'Compartilhamento registrado.'});
+    perform:(values,data)=>post(`${lotPath(lot.id)}/compartilhamentos`,{companyId:toNumber(values.companyId),rights:data.getAll('rights'),expiresAt:toDate(values.expiresAt),from:toDate(values.from),to:toDate(values.to)}),after:()=>refresh(),done:'Compartilhamento registrado.'});
 }
 
 function editFlow(modal,flow,refresh) {
@@ -227,7 +227,7 @@ function editFlow(modal,flow,refresh) {
       const allowedRolesByAction = Object.fromEntries(flowActions.map(([action])=>[action,data.getAll(`permissao-${action}`)]).filter(([,roles])=>roles.length !== flowRoles.length));
       const departureDetection = values.useDetection ? Object.fromEntries(detectionFields.map(([name])=>[name,toNumber(values[name])])) : null;
       return patch('/configuracoes/fluxo',{version:flow.version,transferAt:values.transferAt,requireAcceptance:Boolean(values.requireAcceptance),absenceMinutes:toNumber(values.absenceMinutes) ?? null,automatic:Boolean(values.automatic),departureDetection,allowedRolesByAction});
-    },after:refresh,done:'Nova versão do fluxo publicada.'});
+    },after:()=>refresh(),done:'Nova versão do fluxo publicada.'});
   form.elements.useDetection.addEventListener('change',event=>{ form.querySelector('.detection-fields').disabled = !event.target.checked; });
 }
 
@@ -239,21 +239,72 @@ function maintainFruit(modal,fruit,refresh) {
       + input('Umidade mínima (%)','umidade_min_pct',{value:fruit?.umidade_min_pct,type:'number',attrs:'min="0" max="100" step="any"',required:true,inline:true})
       + input('Umidade máxima (%)','umidade_max_pct',{value:fruit?.umidade_max_pct,type:'number',attrs:'min="0" max="100" step="any"',required:true,inline:true})
       + input('Referência da faixa de conservação','fonte',{value:fruit?.fonte,required:true})
-      + input('Risco no frio (opcional)','risco_no_frio',{value:fruit?.risco_no_frio}),
+      + input('Risco no frio (opcional)','risco_no_frio',{value:fruit?.risco_no_frio}) + (fruit ? note('Motivo da edição','reason',true) : ''),
     perform:values=>{
       const body = {...values,risco_no_frio:trim(values.risco_no_frio) ?? null};
       ['temp_min_c','temp_max_c','umidade_min_pct','umidade_max_pct'].forEach(name=>{ body[name] = Number(values[name]); });
       if (body.temp_min_c >= body.temp_max_c || body.umidade_min_pct > body.umidade_max_pct) throw new Error('Confira a ordem dos limites de temperatura e umidade.');
       return fruit ? patch(`/frutas/${key(fruit.id)}`,{...body,version:fruit.version}) : post('/frutas',body);
-    },after:refresh,done:'Faixa de conservação salva.'});
+    },after:()=>refresh(),done:'Faixa de conservação salva.'});
+}
+
+
+function showAudit(modal,result) {
+  modal.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">Histórico do cadastro</h2><button class="close" data-action="close" aria-label="Fechar">×</button></div><div class="dialog-body">${list(result.items).length ? `<ol class="timeline">${result.items.map(event=>`<li><time>${date(event.effectiveAt)}</time><strong>${esc(event.action)}</strong><p>${esc([event.author,event.company,event.reason].filter(Boolean).join(' · '))}</p><details><summary>Valores anteriores e posteriores</summary><pre class="audit-values">${esc(JSON.stringify({antes:event.before,depois:event.after},null,2))}</pre></details></li>`).join('')}</ol>` : empty('Nenhuma alteração auditável registrada para este cadastro.')}</div>`;
+  if (!modal.open) modal.showModal();
 }
 
 export async function openAction(action,id,environment) {
   const {modal,resources,refresh,chooseCompany,profile,updateProfile} = environment;
   const {lot} = resources;
   if (action in moveNames) { await moveLot(modal,lot,action,refresh); return; }
-  const show = options => showForm(modal,{after:refresh,...options});
+  const show = options => showForm(modal,{after:()=>refresh(),...options});
+  const types = {environment:['ambiente','ambientes','environments'],sensor:['sensor','sensores','sensors'],trip:['viagem','viagens','trips'],lot:['lote','lotes','lots'],fruit:['fruta','frutas','fruits']};
+  const [operation,kind] = action.split('-');
+  if (['archive','audit'].includes(operation) && types[kind]) {
+    const [type,path,collection] = types[kind];
+    const item = list(resources[collection]).find(item=>String(item.id)===String(id)) || (kind==='lot' ? lot : kind==='trip' ? resources.trip : null);
+    if (operation==='archive') {
+      if (!item) throw new Error('Atualize a tela para consultar este cadastro.');
+      show({title:`Arquivar ${type}`,description:`Confirme o arquivamento de ${item.name || item.nome || item.id} (identificador ${item.id}). O cadastro sai das listas ativas; medições, movimentações e histórico serão preservados. Nomes e canais podem ser usados em novos cadastros; códigos PS- e V- ficam reservados para rastreabilidade. Consulte depois em Histórico de arquivados pelo identificador. Vínculos ou operações em andamento podem impedir esta ação.`,fields:note('Motivo do arquivamento','reason',true),submitLabel:'Confirmar arquivamento',perform:values=>post(`/${path}/${key(id)}/arquivar`,{version:item.version,reason:values.reason.trim()}),after:async()=>{if(kind==='lot'||kind==='trip') location.hash=path;else await refresh();},done:'Cadastro arquivado. Histórico preservado.'});
+    } else {
+      const result = await api(`/cadastros/${type}/${key(id)}/historico`);
+      showAudit(modal,result);
+    }
+    return;
+  }
+  if (operation==='edit' && ['environment','sensor','trip'].includes(kind)) {
+    const [,path,collection] = types[kind];
+    const item = list(resources[collection]).find(item=>String(item.id)===String(id)) || resources.trip;
+    let fields = kind==='trip' ? input('Veículo','vehicle',{value:item.vehicle,required:true})+input('Transportadora','carrier',{value:item.carrier,required:true})+input('Responsável','responsible',{value:item.responsible,required:true})+input('Origem','origin',{value:item.origin}) : input('Nome','name',{value:item.name,required:true});
+    if(kind==='environment') fields += select('Tipo','type',[['camara','Câmara fria'],['compartimento','Compartimento']],{value:item.type});
+    if(kind==='sensor' && item.type==='thingspeak') fields += `<p class="field full muted">Canal ThingSpeak ${esc(item.channel)}. Para trocar de canal, arquive este sensor e cadastre outro: as medições anteriores permanecem associadas à fonte original.</p>`;
+    show({title:`Editar ${types[kind][0]}`,fields:fields+note('Motivo da edição','reason',true),perform:values=>patch(`/${path}/${key(id)}`,{...values,...(values.channel ? {channel:Number(values.channel)} : {}),version:item.version})});
+    return;
+  }
   switch (action) {
+    case 'lookup-audit': {
+      const form=show({title:'Histórico de cadastros arquivados',description:'Selecione o tipo e o cadastro para consultar o histórico preservado. Códigos de lote e viagem continuam reservados para rastreabilidade.',fields:select('Tipo de cadastro','type',[['ambiente','Ambiente'],['sensor','Sensor'],['lote','Lote'],['viagem','Viagem'],['fruta','Fruta']],{value:'ambiente'})+select('Cadastro arquivado','identifier',[],{placeholder:'Carregando…'})+'<p class="field full muted" id="archive-status" role="status"></p><button type="button" class="btn" id="archive-more" hidden>Carregar mais cadastros</button>',submitLabel:'Consultar histórico',perform:values=>api(`/cadastros/${key(values.type)}/${key(values.identifier)}/historico`),after:result=>showAudit(modal,result),done:''});
+      let request=0, offset=0, loaded=0;
+      const pageSize=100;
+      const populate=async append=>{
+        const current=++request;const type=form.elements.type.value;const picker=form.elements.identifier;const more=form.querySelector('#archive-more');
+        if(!append){offset=0;loaded=0;picker.innerHTML='<option value="">Carregando…</option>';}
+        picker.disabled=true;more.disabled=true;form.querySelector('[type="submit"]').disabled=true;
+        try { const records=list(await api(`/cadastros/${key(type)}?archived=true&limit=${pageSize}&offset=${offset}`));if(current!==request)return;
+          if(!append)picker.innerHTML='<option value="">Selecione</option>';
+          picker.insertAdjacentHTML('beforeend',records.map(item=>`<option value="${esc(item.id)}">${esc(item.name)} · ${esc(item.id)}</option>`).join(''));
+          offset+=records.length;loaded+=records.length;
+          form.querySelector('#archive-status').textContent=loaded ? `${loaded} cadastro(s) arquivado(s) carregados.` : 'Nenhum cadastro arquivado deste tipo.';
+          more.hidden=records.length<pageSize;more.disabled=false;
+          picker.disabled=!loaded;form.querySelector('[type="submit"]').disabled=!loaded;
+        }catch(error){if(current===request){form.querySelector('#archive-status').textContent=error.message;more.hidden=loaded===0;more.disabled=false;picker.disabled=!loaded;form.querySelector('[type="submit"]').disabled=!loaded;}}
+      };
+      form.elements.type.addEventListener('change',()=>populate(false));
+      form.querySelector('#archive-more').addEventListener('click',()=>populate(true));
+      await populate(false);break;
+    }
+
     case 'company': show({title:'Sua organização',fields:select('Empresa','companyId',objOptions(session.empresas,'nome'),{value:session.companyId}),perform:chooseCompany,after:null,done:'Empresa selecionada.'}); break;
     case 'accept-invite': acceptInvite(modal,refresh); break;
     case 'new-lot': await newLot(modal,refresh); break;
@@ -262,9 +313,9 @@ export async function openAction(action,id,environment) {
     case 'edit-fruit': maintainFruit(modal,list(resources.fruits).find(item=>String(item.id)===id),refresh); break;
     case 'new-trip': newTrip(modal,refresh); break;
     case 'new-environment': show({title:'Novo ambiente',fields:input('Nome','name',{required:true})+select('Tipo','type',[['camara','Câmara fria'],['compartimento','Compartimento']]),perform:values=>post('/ambientes',values)}); break;
-    case 'new-sensor': show({title:'Novo sensor',fields:input('Nome','name',{required:true})+select('Fonte','type',[['thingspeak','ThingSpeak'],['manual','Manual']])+input('Canal ThingSpeak (se aplicável)','channel',{type:'number',attrs:'min="1" step="1"'})+select('Ambiente (opcional)','environmentId',objOptions(resources.environments),{required:false,placeholder:'Vincular depois'}),perform:values=>post('/sensores',{name:values.name,type:values.type,channel:toNumber(values.channel),environmentId:toNumber(values.environmentId)})}); break;
-    case 'link-sensor': show({title:'Vincular sensor',fields:select('Ambiente','environmentId',objOptions(resources.environments))+effectiveAt(),perform:values=>post(`/sensores/${key(id)}/vincular`,{environmentId:toNumber(values.environmentId),effectiveAt:toDate(values.effectiveAt)})}); break;
-    case 'unlink-sensor': show({title:'Desvincular sensor',fields:effectiveAt(),perform:values=>post(`/sensores/${key(id)}/desvincular`,{effectiveAt:toDate(values.effectiveAt)})}); break;
+    case 'new-sensor': show({title:'Novo sensor',fields:input('Nome','name',{required:true})+select('Fonte','type',[['thingspeak','ThingSpeak'],['manual','Manual']])+input('Canal ThingSpeak (se aplicável)','channel',{type:'number',attrs:'min="1" step="1"'})+select('Ambiente (opcional)','environmentId',objOptions(resources.environments),{required:false,placeholder:'Vincular depois'}),perform:values=>{const existing=list(resources.sensors).find(sensor=>values.type==='thingspeak' && sensor.channel!=null && String(sensor.channel)===String(values.channel));if(existing) throw new Error(`O canal ${values.channel} já está cadastrado no sensor ${existing.name}. Cancele e use Editar ou Vincular na linha desse sensor. Desvincular apenas encerra a associação com o ambiente.`);return post('/sensores',{name:values.name,type:values.type,channel:toNumber(values.channel),environmentId:toNumber(values.environmentId)});}}); break;
+    case 'link-sensor': show({title:'Vincular ou mover sensor',description:'Selecione onde a placa está instalada agora. A mudança encerra o vínculo anterior e preserva as medições de cada ambiente. Use apenas o horário real da instalação.',fields:select('Ambiente','environmentId',objOptions(resources.environments))+effectiveAt()+note('Motivo do vínculo ou mudança','reason',true),perform:values=>post(`/sensores/${key(id)}/vincular`,{environmentId:toNumber(values.environmentId),effectiveAt:toDate(values.effectiveAt),reason:values.reason.trim(),version:list(resources.sensors).find(item=>String(item.id)===id)?.version})}); break;
+    case 'unlink-sensor': show({title:'Desvincular sensor',description:'Encerra a associação com o ambiente. O sensor continua cadastrado e seu histórico é preservado. Para retirá-lo da operação, use Arquivar.',fields:effectiveAt()+note('Motivo da desvinculação','reason',true),perform:values=>post(`/sensores/${key(id)}/desvincular`,{effectiveAt:toDate(values.effectiveAt),reason:values.reason.trim(),version:list(resources.sensors).find(item=>String(item.id)===id)?.version})}); break;
     case 'manual-reading': show({title:'Registrar leitura manual',description:'Use os valores medidos e informe o horário da coleta.',fields:input('Código numérico da leitura','entryId',{type:'number',required:true,attrs:'min="1" step="1"'}) + input('Horário da medição','measuredAt',{type:'datetime-local',required:true}) + input('Temperatura (°C)','temperature',{type:'number',required:true,attrs:'step="any"'}) + input('Umidade (%)','humidity',{type:'number',attrs:'min="0" max="100" step="any"'}) + input('Luminosidade (lux)','lux',{type:'number',attrs:'min="0" step="any"'}),perform:values=>post(`/sensores/${key(id)}/leituras`,{entryId:Number(values.entryId),measuredAt:toDate(values.measuredAt),temperature:Number(values.temperature),humidity:toNumber(values.humidity),lux:toNumber(values.lux)})}); break;
     case 'dispatch-trip': show({title:'Despachar viagem',description:'Os lotes que aguardam despacho serão registrados individualmente.',fields:effectiveAt()+note('Justificativa (opcional)','reason'),perform:values=>post(`${tripPath(id)}/despachar`,{version:resources.trip.version,effectiveAt:toDate(values.effectiveAt),reason:trim(values.reason)}),after:async result=>{toast(`${list(result.dispatched).length} lotes despachados. ${list(result.skipped).length} permaneceram na fase atual.`);await refresh();},done:''}); break;
     case 'stop-remote-tracking': show({title:'Encerrar fonte de localização',description:`Viagem ${id}`,fields:note('Motivo','reason',true),perform:values=>post(`${tripPath(id)}/rastreio/encerrar`,{version:resources.trip.version,reason:values.reason})}); break;
@@ -280,6 +331,18 @@ export async function openAction(action,id,environment) {
     case 'revoke-report': show({title:'Revogar link do laudo',perform:()=>del(`${lotPath(lot.id)}/laudo`),done:'Link revogado.'}); break;
     case 'treat-alert': show({title:'Tratar alerta',fields:select('Situação','status',[['reconhecida','Reconhecida'],['resolvida','Resolvida']])+note('Justificativa','reason',true),perform:values=>post(`/alertas/${key(id)}/tratar`,{...values,version:list(resources.alerts).find(item=>String(item.id)===id)?.version})}); break;
     case 'new-company': show({title:'Nova empresa',fields:input('Nome','nome',{required:true}),perform:values=>post('/empresas',values,{withoutCompany:true})}); break;
+    case 'deactivate-company': {
+      const item=list(resources.companies).find(item=>String(item.id)===id);
+      show({title:'Desativar empresa',description:`Confirme a desativação de ${item.nome}. Os acessos serão bloqueados e o histórico preservado.`,submitLabel:'Confirmar desativação',perform:()=>api(`/empresas/${key(id)}`,{method:'PATCH',body:{ativo:false},withoutCompany:true})});break;
+    }
+    case 'deactivate-member': {
+      const item=list(resources.team).find(item=>String(item.id)===id);
+      show({title:'Desativar acesso',description:`Confirme a desativação do acesso de ${item.nome}. Os registros anteriores serão preservados.`,submitLabel:'Confirmar desativação',perform:()=>patch(`/equipe/${key(id)}`,{ativo:false})});break;
+    }
+    case 'team-audit': {
+      const events=await api('/equipe/eventos');
+      modal.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">Histórico de acessos e equipe</h2><button class="close" data-action="close" aria-label="Fechar">×</button></div><div class="dialog-body">${table(['Data','Ação','Conta autora','Registro'],list(events).map(event=>`<tr><td>${date(event.registrado_em)}</td><td>${esc(event.acao)}</td><td>${esc(event.autor_id)}</td><td><pre class="audit-values">${esc(JSON.stringify(event.dados,null,2))}</pre></td></tr>`),'Nenhum evento registrado.')}</div>`;modal.showModal();break;
+    }
     case 'edit-company': {
       const item = list(resources.companies).find(company=>String(company.id)===id);
       show({title:'Editar empresa',fields:input('Nome','nome',{value:item.nome,required:true})+choose('Empresa ativa','ativo',item.ativo),perform:values=>api(`/empresas/${key(id)}`,{method:'PATCH',body:{nome:values.nome,ativo:Boolean(values.ativo)},withoutCompany:true})});
@@ -338,10 +401,10 @@ export function settingsView({tab,resources,person,enterprise,permitted}) {
   if (tab === 'acessos') markup = settingsPanel('Acessos recebidos',table(['Lote','Empresa','Permissões','Situação','Ações'],list(resources.receivedShares).map(share=>`<tr><td>${share.status === 'aceito' ? `<a href="#lote/${key(share.lotId)}">${esc(share.lotId)} ↗</a>` : esc(share.lotId)}</td><td>${esc(share.company)}</td><td>${esc(list(share.rights).map(value=>accessLabels[value] || value).join(', '))}</td><td>${tag(share.status,share.status==='aceito'?'green':'')}</td><td>${share.status === 'pendente' ? button('Aceitar','accept-share',share.id) : ''}</td></tr>`),'Nenhum acesso compartilhado com esta empresa.'));
   if (tab === 'equipe') {
     const pending = list(resources.invites).filter(invite=>!invite.revogado_em && !invite.usado_em && Date.parse(invite.expira_em)>Date.now());
-    markup = settingsPanel('Equipe e acessos',table(['Pessoa','Papel','Situação','Ações'],list(resources.team).map(item=>`<tr><td><strong>${esc(item.nome)}</strong><small>${esc(item.email)}</small></td><td>${esc(formRoles.find(([id])=>id===item.papel)?.[1] || item.papel)}</td><td>${tag(item.ativo ? 'Ativo' : 'Inativo',item.ativo ? 'green' : '')}</td><td>${button('Editar','edit-member',item.id)}</td></tr>`),'Nenhum integrante cadastrado.') + `<h3 class="section-space">Convites pendentes</h3>${table(['E-mail','Papel','Vencimento','Ações'],pending.map(invite=>`<tr><td>${esc(invite.email)}</td><td>${esc(formRoles.find(([id])=>id===invite.papel)?.[1] || invite.papel)}</td><td>${date(invite.expira_em)}</td><td>${button('Revogar','revoke-invite',invite.id,'danger')}</td></tr>`),'Nenhum convite pendente.')}`,button('＋ Convidar pessoa','invite-member'));
+    markup = settingsPanel('Equipe e acessos',table(['Pessoa','Papel','Situação','Ações'],list(resources.team).map(item=>`<tr><td><strong>${esc(item.nome)}</strong><small>${esc(item.email)}</small></td><td>${esc(formRoles.find(([id])=>id===item.papel)?.[1] || item.papel)}</td><td>${tag(item.ativo ? 'Ativo' : 'Inativo',item.ativo ? 'green' : '')}</td><td><div class="actions">${button('Editar','edit-member',item.id)}${item.ativo ? button('Desativar acesso','deactivate-member',item.id,'danger') : ''}</div></td></tr>`),'Nenhum integrante cadastrado.') + `<h3 class="section-space">Convites pendentes</h3>${table(['E-mail','Papel','Vencimento','Ações'],pending.map(invite=>`<tr><td>${esc(invite.email)}</td><td>${esc(formRoles.find(([id])=>id===invite.papel)?.[1] || invite.papel)}</td><td>${date(invite.expira_em)}</td><td>${button('Revogar','revoke-invite',invite.id,'danger')}</td></tr>`),'Nenhum convite pendente.')}`,button('Histórico de acessos','team-audit')+button('＋ Convidar pessoa','invite-member'));
   }
   if (tab === 'papeis') markup = settingsPanel('Papéis e permissões',table(['Papel','Permissões','Ações'],list(resources.roles).map(item=>`<tr><td>${esc(formRoles.find(([id])=>id===item.papel)?.[1] || item.papel)}</td><td>${esc(list(item.permissoes).map(permission=>accessLabels[permission] || permission).join(', ') || 'Nenhuma permissão concedida')}</td><td>${item.papel === 'administrador' ? tag('Permissões fixas') : button('Editar','edit-role',item.papel)}</td></tr>`),'Nenhum papel disponível.'));
-  if (tab === 'frutas') markup = settingsPanel('Frutas e faixas',table(['Fruta','Temperatura','Umidade','Referência','Ações'],list(resources.fruits).map(item=>`<tr><td><strong>${esc(item.nome)}</strong>${item.risco_no_frio ? `<small>${esc(item.risco_no_frio)}</small>` : ''}</td><td>${number(item.temp_min_c)} a ${number(item.temp_max_c)} °C</td><td>${number(item.umidade_min_pct)} a ${number(item.umidade_max_pct)}%</td><td>${esc(item.fonte || '—')}</td><td>${button('Editar','edit-fruit',item.id)}</td></tr>`),'Nenhuma fruta disponível.'),button('＋ Cadastrar fruta','new-fruit'));
+  if (tab === 'frutas') markup = settingsPanel('Frutas e faixas',filterControl('Filtrar frutas')+table(['Fruta','Temperatura','Umidade','Referência','Ações'],list(resources.fruits).map(item=>`<tr data-catalog-row><td><strong>${esc(item.nome)}</strong>${item.risco_no_frio ? `<small>${esc(item.risco_no_frio)}</small>` : ''}</td><td>${number(item.temp_min_c)} a ${number(item.temp_max_c)} °C</td><td>${number(item.umidade_min_pct)} a ${number(item.umidade_max_pct)}%</td><td>${esc(item.fonte || '—')}</td><td><div class="actions">${button('Editar','edit-fruit',item.id)}${button('Arquivar','archive-fruit',item.id,'danger')}${button('Histórico','audit-fruit',item.id)}</div></td></tr>`),'Nenhuma fruta disponível.'),button('＋ Cadastrar fruta','new-fruit'));
   if (tab === 'fluxo') {
     const flow = resources.flow;
     markup = settingsPanel('Fluxo da operação',flow ? info('Versão',String(flow.version))+info('Transferência de responsabilidade',transferStages.find(([value])=>value===flow.transferAt)?.[1] || flow.transferAt)+info('Aceite na transferência',flow.requireAcceptance ? 'Obrigatório' : 'Opcional')+info('Alerta de ausência de medição',flow.absenceMinutes ? `${flow.absenceMinutes} min` : 'Desativado')+info('Detecção de saída',flow.departureDetection ? 'Configurada' : 'Desativada')+info('Avanço por saída detectada',flow.automatic ? 'Ativado' : 'Desativado') : empty('Nenhuma configuração disponível.'),flow ? button('Editar fluxo','edit-flow') : '');

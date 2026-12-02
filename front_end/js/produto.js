@@ -1,8 +1,12 @@
+import {rememberFocus, restoreFocus, startRefresh} from './produto-atualizacao.js';
 import {api, key, list, lotPath, post, publicConfig, publicUrl, session, setSession, tripPath} from './produto-api.js';
 import {drawMap, drawReadings, readingsTable} from './produto-monitor.js';
 import {openAction, settingsView} from './produto-formularios.js';
 import {date, empty, esc, number, setTimezone, table} from './produto-texto.js';
-import {activeTracking, closeTracking, dropTracking, startTracking} from './produto-rastreio.js';
+import {activeTracking, closeTracking, dropTracking, retryPosition, startTracking} from './produto-rastreio.js';
+import {icon} from './produto-icones.js';
+import {overviewMarkup,startOverview} from './produto-painel.js';
+import {parsePanelFilters} from './produto-filtros-painel.js';
 
 export {date, empty, esc, number, table} from './produto-texto.js';
 
@@ -23,6 +27,8 @@ const configPromise = publicConfig();
 let context;
 let resources = {};
 let cleanupView;
+let detailMapViewport;
+let currentMapViewport;
 let request;
 let toastTimer;
 let loginNotice = '';
@@ -40,9 +46,17 @@ let readingsOffset = null;
 let historyOffset = 0;
 let currentProfile;
 let modalOpener;
+let lotFilters = {};
+let lotFilterError = '';
+let lastLotQuery = '';
+let navigationOpen = false;
+let previousOverflow = '';
+const mobileNavigation = matchMedia('(max-width:760px)');
 
 export const tag = (value, color='') => `<span class="tag ${color}">${esc(value)}</span>`;
 export const button = (label, action, id, style='') => `<button type="button" class="btn ${style}" data-action="${action}"${id == null ? '' : ` data-id="${esc(id)}"`}>${esc(label)}</button>`;
+export const filterControl = label => `<label class="field full">${esc(label)}<input type="search" data-catalog-filter placeholder="Digite para filtrar"></label><p data-filter-empty hidden role="status">Nenhum cadastro corresponde ao filtro.</p><p class="muted">Cadastros arquivados ficam fora das listas ativas. O histórico é preservado.</p>${permitted('operar') ? `<div class="actions section-space">${button('Histórico de arquivados','lookup-audit')}</div>` : ''}`;
+const maintenance = (kind,id) => button('Editar',`edit-${kind}`,id)+button('Arquivar',`archive-${kind}`,id,'danger')+button('Histórico',`audit-${kind}`,id);
 export const info = (label, value) => `<div class="info-row"><span>${esc(label)}</span><span>${esc(value || '—')}</span></div>`;
 const formatTemp = value => value == null ? '—' : `${number(value)} °C`;
 const interval = lot => Array.isArray(lot.range) && lot.range.every(value => value != null) ? `${lot.range.map(number).join(' a ')} °C` : '—';
@@ -72,8 +86,9 @@ export function toast(message) {
 }
 
 function route() {
-  const [screen, encoded, modifier] = location.hash.slice(1).split('/');
-  try { return [screen || 'inicio', encoded ? decodeURIComponent(encoded) : '', modifier || '']; }
+  const [path,query=''] = location.hash.slice(1).split('?');
+  const [screen, encoded, modifier] = path.split('/');
+  try { return [screen || 'inicio', encoded ? decodeURIComponent(encoded) : '', modifier || '', query]; }
   catch { return ['inicio', '']; }
 }
 
@@ -82,15 +97,57 @@ function navigate(path) {
   else location.hash = path;
 }
 
+function setNavigation(open,restore=true) {
+  const sidebar=app.querySelector('.sidebar');
+  const wasOpen=navigationOpen;
+  open=Boolean(open&&mobileNavigation.matches&&sidebar);
+  if(open&&!wasOpen){previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
+  if(!open&&wasOpen)document.body.style.overflow=previousOverflow;
+  navigationOpen=open;
+  if(!sidebar)return;
+  sidebar.classList.toggle('is-open',open);
+  sidebar.inert=mobileNavigation.matches&&!open;
+  if(open){sidebar.setAttribute('role','dialog');sidebar.setAttribute('aria-modal','true');}
+  else{sidebar.removeAttribute('role');sidebar.removeAttribute('aria-modal');}
+  const workspace=app.querySelector('.workspace');if(workspace)workspace.inert=open;
+  const toggle=app.querySelector('[data-action="nav-toggle"]');toggle?.setAttribute('aria-expanded',String(open));
+  const scrim=app.querySelector('.nav-scrim');if(scrim)scrim.hidden=!open;
+  if(open)sidebar.querySelector('[data-action="nav-close"]')?.focus();
+  else if(wasOpen&&restore)toggle?.focus({preventScroll:true});
+}
+
+function readLotQuery(query) {
+  if(query!==lastLotQuery)lotOffset=0;
+  lastLotQuery=query;
+  const params=new URLSearchParams(query);
+  search=params.get('busca') || '';
+  const invalidSearch=params.getAll('busca').length>1 || search.length>240;
+  params.delete('busca');
+  const parsed=parsePanelFilters(params.toString());
+  lotFilters=parsed.query || {};
+  lotFilterError=invalidSearch?'Confira a busca no endereço. Limpe os filtros para recomeçar.':parsed.error || '';
+  phaseFilter=lotFilters.fase==null?'':String(lotFilters.fase);
+}
+
+function writeLotQuery() {
+  const params=new URLSearchParams();
+  for(const [name,value] of Object.entries(lotFilters))params.set(name,String(value));
+  if(search.trim())params.set('busca',search.trim());
+  lastLotQuery=params.toString();
+  window.history.replaceState(null,'',`#lotes${lastLotQuery?'?'+lastLotQuery:''}`);
+}
+
 function showTracking() {
   const target = document.getElementById('tracking-banner');
   if (!target) return;
   const tracking = activeTracking;
   if (!tracking) { target.replaceChildren(); return; }
-  target.innerHTML = `<div class="notice tracking-banner"><div role="status"><strong>Rastreio por celular · ${esc(tracking.id)}</strong><br>${esc(tracking.status)}${tracking.lastSent ? ` Último envio em ${date(tracking.lastSent)}.` : ''}</div>${button('Encerrar rastreio','stop-tracking',tracking.id)}</div>`;
+  const pending = tracking.pendingPosition && !tracking.sending;
+  target.innerHTML = `<div class="notice tracking-banner"><div role="status"><strong>Rastreio por celular · ${esc(tracking.id)}</strong><br>${esc(tracking.status)}${tracking.lastSent ? ` Último envio em ${date(tracking.lastSent)}.` : ''}${pending ? '<p>Apenas a última posição é mantida enquanto esta página estiver aberta.</p>' : ''}</div><div class="actions">${pending ? button('Tentar enviar posição','retry-position',tracking.id) : ''}${button('Encerrar rastreio','stop-tracking',tracking.id)}</div></div>`;
 }
 
 function commit(content) {
+  setNavigation(false,false);
   cleanupView?.();
   cleanupView = undefined;
   app.innerHTML = content;
@@ -105,16 +162,18 @@ function shell(content, active, title) {
   const companyLabel = enterprise?.nome || 'Selecionar empresa';
   const hasCompanyChoice = list(session?.empresas).length > 0;
   const activeName = roleNames[enterprise?.papel] || (person?.plataforma ? 'Administrador da plataforma' : 'Minha conta');
-  const companyButton = button(companyLabel, 'company', null, 'company-selector');
-  commit(`<div class="layout"><aside class="sidebar"><a class="brand" href="#inicio">${brand}</a>
+  modal.classList.add('v6-dialog');
+  commit(`<div class="layout v6"><button type="button" class="nav-scrim" data-action="nav-close" aria-label="Fechar navegação" tabindex="-1" hidden></button><aside class="sidebar" id="plantsync-sidebar" aria-label="Menu do PlantSync"><button type="button" class="sidebar-close" data-action="nav-close" aria-label="Fechar navegação">${icon('fechar')}</button><a class="brand" href="#inicio">${brand}</a>
     ${hasCompanyChoice ? `<button type="button" class="company" data-action="company"><span class="avatar">${esc(initials(companyLabel))}</span><span><strong>${esc(companyLabel)}</strong><br><small>${esc(activeName)}</small></span><span class="company-down" aria-hidden="true">⌄</span></button>` : ''}
-    <div><span class="nav-label">Operação</span><nav class="nav-group" aria-label="Painel">${visible.map(([path,icon,label]) => `<a class="nav-link ${active === path ? 'active' : ''}" href="#${path}" ${active === path ? 'aria-current="page"' : ''}><span class="nav-icon" aria-hidden="true">${icon}</span>${esc(label)}</a>`).join('')}</nav></div>
+    <div><span class="nav-label">Operação</span><nav class="nav-group" aria-label="Painel">${visible.map(([path,,label]) => `<a class="nav-link ${active === path ? 'active' : ''}" href="#${path}" ${active === path ? 'aria-current="page"' : ''}><span class="nav-icon" aria-hidden="true">${icon(path)}</span>${esc(label)}</a>`).join('')}</nav></div>
     <div class="sidebar-bottom"><div class="user"><span class="avatar" aria-hidden="true">${esc(initials(person?.nome))}</span><span><strong>${esc(person?.nome)}</strong><small>${esc(activeName)}</small></span>${button('Sair','logout',null,'text')}</div></div>
-    </aside><div class="workspace"><header class="topbar"><div class="breadcrumb">PlantSync <span>/</span> ${esc(title)}</div><div class="topbar-right"><span class="company-name">${esc(enterprise?.nome || '')}</span><div class="mobile-controls">${hasCompanyChoice ? companyButton : ''}${button('Sair','logout',null,'text')}</div><span class="avatar" aria-label="${esc(person?.nome)}">${esc(initials(person?.nome))}</span></div></header><main class="main" id="conteudo" tabindex="-1"><div id="tracking-banner"></div>${content}</main></div></div>`);
+    </aside><div class="workspace"><header class="topbar"><div class="breadcrumb"><button type="button" class="nav-toggle" data-action="nav-toggle" aria-label="Abrir navegação" aria-expanded="false" aria-controls="plantsync-sidebar">${icon('menu')}</button><span class="breadcrumb-brand">PlantSync</span><span class="breadcrumb-separator">/</span> ${esc(title)}</div><div class="topbar-right"><span class="company-name">${esc(enterprise?.nome || '')}</span><span class="avatar" aria-label="${esc(person?.nome)}">${esc(initials(person?.nome))}</span></div></header><main class="main" id="conteudo" tabindex="-1"><div id="tracking-banner"></div>${content}</main></div></div>`);
+  setNavigation(false,false);
   showTracking();
 }
 
 function login() {
+  modal.classList.remove('v6-dialog');
   const redirect = route()[0] === 'aceitar-convite';
   const verification = Boolean(pendingMfaToken);
   commit(`<main class="login-page" id="conteudo" tabindex="-1"><section class="login-story"><a href="#login" class="brand">${brand}</a><div><h1>Cuidado em cada etapa da carga.</h1><p>Da câmara fria à entrega, acompanhe as condições e as pessoas responsáveis pelo caminho.</p><div class="login-illustration"><strong>Da origem ao destino</strong><div class="login-line"></div><div class="actions login-stages"><small>Preparação</small><span>→</span><small>Transporte</small><span>→</span><small>Entrega</small></div></div></div><small>Rastreabilidade para quem produz, transporta e recebe.</small></section><section class="login-side"><form class="login-form" data-form="login"><h2>${verification ? 'Confirme sua identidade.' : 'Bem-vindo de volta.'}</h2><p class="muted">${verification ? 'Informe o código do aplicativo autenticador ou um código de recuperação.' : 'Entre para acompanhar sua operação.'}</p>${verification ? `<input type="hidden" name="mfa_token" value="${esc(pendingMfaToken)}"><label class="field">Código de verificação<input name="otp_code" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label><label class="field">Código de recuperação (opcional)<input name="recovery_code" autocomplete="off" maxlength="32"></label><button type="submit" class="btn primary">Verificar →</button><button type="button" class="btn text" data-action="cancel-mfa">Voltar ao login</button>` : `<label class="field">Usuário ou e-mail<input name="usuario" required autocomplete="username"></label><label class="field">Senha<input name="senha" type="password" required autocomplete="current-password"></label><button type="submit" class="btn primary">Entrar →</button>`}<p class="error-message" role="alert">${esc(loginNotice)}</p>${!verification ? (redirect ? button('Aceitar convite','accept-invite') : button('Tenho um convite','accept-invite',null,'text')) : ''}</form></section></main>`);
@@ -144,7 +203,7 @@ function lotBoard() {
 function lotListPath(offset = lotOffset) {
   const query = new URLSearchParams({limit:lotPageSize + 1,offset});
   if (search.trim()) query.set('busca',search.trim());
-  if (phaseFilter) query.set('fase',phaseFilter);
+  for (const [name,value] of Object.entries(lotFilters)) query.set(name,String(value));
   return `/lotes?${query}`;
 }
 
@@ -156,13 +215,13 @@ function lotPagination() {
 }
 
 function viewLots() {
-  shell(heading('Cada lote, no seu caminho.', 'Acompanhe as etapas, as condições e quem está responsável.', permitted('operar') ? button('＋ Novo lote','new-lot',null,'primary') : '')
-    + `<div class="toolbar"><div class="search"><input id="lot-search" maxlength="240" placeholder="Buscar lote, fruta ou cliente" aria-label="Buscar lotes" value="${esc(search)}"></div><select id="phase-filter" aria-label="Filtrar fase"><option value="">Todas as fases</option>${phases.map((label,index) => `<option value="${index}" ${phaseFilter === String(index) ? 'selected' : ''}>${label}</option>`).join('')}</select><div class="segmented mode"><button data-view="board" class="${listMode ? '' : 'active'}" aria-pressed="${!listMode}">Fluxo</button><button data-view="list" class="${listMode ? 'active' : ''}" aria-pressed="${listMode}">Lista</button></div></div><p id="lot-status" role="status"></p><div id="lot-results">${lotBoard()}</div><nav id="lot-pages" aria-label="Páginas de lotes">${lotPagination()}</nav>`, 'lotes','Lotes');
+  shell(heading('Cada lote, no seu caminho.', 'Acompanhe as etapas, as condições e quem está responsável.', permitted('operar') ? button('＋ Novo lote','new-lot',null,'primary')+button('Histórico de arquivados','lookup-audit') : '')
+    + `<div class="toolbar"><div class="search"><input id="lot-search" maxlength="240" placeholder="Buscar lote, fruta ou cliente" aria-label="Buscar lotes" value="${esc(search)}"></div><select id="phase-filter" aria-label="Filtrar fase"><option value="">Todas as fases</option>${phases.map((label,index) => `<option value="${index}" ${phaseFilter === String(index) ? 'selected' : ''}>${label}</option>`).join('')}</select><div class="segmented mode"><button data-view="board" class="${listMode ? '' : 'active'}" aria-pressed="${!listMode}">Fluxo</button><button data-view="list" class="${listMode ? 'active' : ''}" aria-pressed="${listMode}">Lista</button></div></div>${Object.keys(lotFilters).length||lotFilterError?`<div class="notice"><p>${esc(lotFilterError || (lotFilters.recebido_desde?`Recebidos entre ${date(lotFilters.recebido_desde)} e ${date(lotFilters.recebido_ate)}, sem incluir o horário final.`:lotFilters.atencao?'Lotes com leitura fora da faixa ou despacho pendente.':lotFilters.desvio_atual?'Lotes com última leitura fora da faixa.':lotFilters.despacho_pendente?'Lotes com despacho a validar.':`Etapa: ${phase(lotFilters.fase)}.`))}</p><a class="btn" href="#lotes">Limpar filtros</a></div>`:''}<p id="lot-status" role="status"></p><div id="lot-results">${lotFilterError?empty('Corrija ou limpe os filtros para consultar os lotes.'):lotBoard()}</div><nav id="lot-pages" aria-label="Páginas de lotes">${lotFilterError?'':lotPagination()}</nav>`, 'lotes','Lotes');
 }
 
 async function refreshLots(offset, direction) {
   const results = document.getElementById('lot-results');
-  if (!results) return;
+  if (!results || lotFilterError) return;
   request?.abort();
   lotRequest?.abort();
   lotRequest = new AbortController();
@@ -200,22 +259,13 @@ function alertRow(alert) {
 }
 
 function viewOverview() {
-  const lots = list(resources.lots);
-  const active = lots.filter(lot => lot.phase < 3);
-  const deviations = active.filter(outOfRange);
-  const pending = lots.filter(lot => lot.pending);
-  const alerts = list(resources.alerts);
-  const trips = list(resources.trips).filter(trip => trip.phase === 2 || trip.phase === 'em_transito');
-  const activeTrip = trips[0];
-  const mapContent = activeTrip ? `<div id="route-map" class="map" aria-label="Posições registradas da viagem"></div><p id="map-state" role="status" class="map-key"></p><a href="#viagem/${key(activeTrip.id)}">${esc(activeTrip.id)} · Ver viagem ↗</a>` : empty('Nenhuma viagem em andamento.');
-  const attention = deviations.slice(0,5).map(lot=>`<a href="${lotHref(lot)}" class="lot-card"><div class="lot-card-head"><strong>${esc(lot.id)} · ${esc(lot.fruit)}</strong>${tag(lot.temperature < lot.range[0] ? 'Abaixo da faixa' : 'Acima da faixa','orange')}</div><p class="temperature warn">${formatTemp(lot.temperature)} <small>· Faixa ${esc(interval(lot))}</small></p><footer><span>${lot.latestAt ? date(lot.latestAt) : ''}</span><span>Ver lote ↗</span></footer></a>`).join('') + alerts.slice(0,5).map(alertRow).join('');
-  shell(heading(company()?.papel === 'cliente' ? 'Suas cargas, acompanhadas.' : 'Uma visão de toda a operação.', company()?.nome, permitted('operar') ? button('＋ Novo lote','new-lot',null,'primary') : '')
-    + `<div class="metrics">${metric('Lotes em acompanhamento', active.length, true)}${metric('Em trânsito', lots.filter(lot => lot.phase === 2).length)}${metric('Desvios de temperatura', deviations.length)}${metric('Recebidos', lots.filter(lot => lot.phase === 3).length)}</div>`
-    + pending.map(lot => `<div class="notice"><p><strong>Despacho a validar.</strong> O lote ${esc(lot.id)} tem saída registrada e aguarda validação.</p><a class="btn" href="${lotHref(lot)}">Ver lote ↗</a></div>`).join('')
-    + `<div class="columns">${panel('Viagens em andamento', mapContent, '<a href="#viagens"><small>Ver viagens ↗</small></a>')}${panel('Precisa da sua atenção', attention || empty('Nenhum desvio recente ou alerta nos lotes disponíveis.'), '<a href="#alertas"><small>Ver alertas ↗</small></a>')}</div><section class="panel section-space"><div class="panel-head"><h2>Lotes em acompanhamento</h2><a href="#lotes"><small>Abrir fluxo ↗</small></a></div>${lotTable(active)}</section>`, 'inicio','Visão geral');
-  if (activeTrip) cleanupView = drawMap(activeTrip, resources.positions, resources.positionError);
+  shell(overviewMarkup(permitted('operar')),'inicio','Visão geral');
+  const currentSession=session;
+  const enterprise=company()?.id;
+  const currentRoute=location.hash;
+  const root=app.querySelector('.overview-v6');
+  cleanupView=startOverview(root,{isCurrent:()=>session===currentSession&&company()?.id===enterprise&&location.hash===currentRoute,onAccessError:error=>failure(error,'inicio'),renderLots:lotTable});
 }
-
 function flow(lot) {
   const current = [0,1,3,5][lot.phase];
   const times = [lot.preparedAt, lot.loadedAt, lot.departedAt, lot.departedAt, lot.receivedAt];
@@ -248,7 +298,7 @@ function viewDetail() {
   const latest = list(measures?.items).reduce((result, reading) => !result || Date.parse(reading.data_hora) > Date.parse(result.data_hora) ? reading : result, null);
   const moves = [['retornar','Retornar fase'],['confirmar-transferencia','Confirmar transferência'],['validar-despacho','Validar despacho'],['preparar','Registrar preparação'],['carregar','Registrar carregamento'],['despachar','Confirmar despacho'],['receber','Registrar recebimento']];
   const actions = moves.filter(([command]) => can(lot,command) && (command !== 'preparar' || !lot.preparedAt))
-    .map(([command,label]) => button(label,command,lot.id, command === 'retornar' ? '' : 'primary')).join('') + (can(lot,'editar') ? button('Editar lote','edit-lot',lot.id) : '');
+    .map(([command,label]) => button(label,command,lot.id, command === 'retornar' ? '' : 'primary')).join('') + (can(lot,'editar') ? button('Editar lote','edit-lot',lot.id)+button('Arquivar lote','archive-lot',lot.id,'danger')+button('Histórico do cadastro','audit-lot',lot.id)+button('Histórico de arquivados','lookup-audit') : '');
   const tabs = [['visao','Acompanhamento'],['medicoes','Medições'],['historico','Histórico e responsáveis']];
   if (can(lot,'compartilhar')) tabs.push(['acessos','Compartilhamento']);
   if (!tabs.some(([name]) => name === detailTab)) detailTab = 'visao';
@@ -262,21 +312,30 @@ function viewDetail() {
     const latestAt = Date.parse(lot.latestAt);
     const last = `<div class="reading"><strong class="temperature ${outOfRange(lot) ? 'warn' : ''}">${formatTemp(lot.temperature)}</strong><span class="muted">Faixa esperada<br><b>${esc(interval(lot))}</b></span>${latest?.umidade_pct != null && Date.parse(latest.data_hora) === latestAt ? `<span class="last-humidity"><small>Umidade</small><br><b>${number(latest.umidade_pct)}%</b></span>` : ''}</div>`;
     const partial = measures?.total > list(measures?.items).length ? `<p class="muted">Gráfico com ${number(measures.items.length)} de ${number(measures.total)} leituras. Consulte a aba Medições para navegar pelo histórico.</p>` : '';
-    const measurements = panel('Condições de conservação', last + (lot.latestAt ? `<p class="muted">Última medição em ${date(lot.latestAt)}</p>` : '') + partial + '<div id="readings-chart"></div>', temperatureStatus);
+    const measurements = panel('Condições de conservação', last + (lot.monitoring?.message ? `<p class="notice">${esc(lot.monitoring.message)}</p>${permitted('operar') && ['sem_sensor','aguardando_leitura','sem_leituras_no_lote'].includes(lot.monitoring.state) ? '<a class="btn" href="#ambientes">Conferir ambiente e sensor ↗</a>' : ''}` : '') + (lot.latestAt ? `<p class="muted">Última medição em ${date(lot.latestAt)}</p>` : '') + partial + ((permitted('operar') || permitted('integrar')) ? `<div class="actions section-space">${button('Atualizar medições · ThingSpeak','sync')}</div>` : '') + '<div id="readings-chart"></div>', temperatureStatus);
     const supplement = detailTab === 'medicoes' ? panel('Leituras e origem', readingsTable(measures?.items, lot) + pagination(measures, 'readings-page'), list(measures?.items).length ? button('Exportar CSV','export-readings',lot.id) : '') : panel('Últimas movimentações', history(list(resources.history?.items).slice(0,4)), '<button class="btn text" data-detail="historico">Ver histórico ↗</button>');
     const responsibility = panel('Responsabilidade atual', `${lot.owner ? `<div class="actions"><span class="avatar" aria-hidden="true">${esc(initials(lot.owner))}</span><strong>${esc(lot.owner)}</strong></div>` : empty('Responsabilidade ainda não registrada.')}${info('Ambiente e sensor',lot.sensor)}${lot.waitMinutes != null ? info('Espera antes da saída',`${number(lot.waitMinutes)} min`) : ''}${lot.tripId || lot.trip ? `<div class="info-row"><span>Viagem</span><a href="#viagem/${key(lot.tripId || lot.trip)}">${esc(lot.tripId || lot.trip)} ↗</a></div>` : info('Viagem','A atribuir')}`);
     const analysis = measures?.analysis || lot.analysis;
     const risk = analysis && typeof analysis === 'object' ? panel('Risco acumulado', analysisHTML(analysis,lot.seal)) : '';
     const ownLot = can(lot,'compartilhar');
     const publicActions = `${lot.publicCode && can(lot,'etiquetas') ? button('Gerar etiqueta','qr-lot',lot.id) : ''}${lot.publicCode ? button('Página pública ↗','open-public',lot.id) : ''}${can(lot,'laudo') ? `<a class="btn" href="#laudo/${key(lot.id)}">Consultar laudo ↗</a>` : ''}${can(lot,'laudo') && ownLot ? button('Gerar link de laudo','issue-report',lot.id) + button('Revogar links','revoke-report',lot.id,'danger') : ''}`;
+    const tripLink = lot.tripId || lot.trip;
+    const mapHint = panel('Localização da carga', tripLink ? `${can(lot,'rota') && resources.lotTrip ? '<div id="route-map" class="map" aria-label="Mapa da viagem vinculada ao lote"></div><p id="map-state" role="status" class="map-key"></p>' : `<p>${esc(resources.lotMapError || 'Seu acesso não permite consultar a localização desta viagem.')}</p>`}<p>As posições pertencem à viagem e dependem de uma fonte de localização ativa.</p>${can(lot,'rota') ? `<a class="btn" href="#viagem/${key(tripLink)}">Abrir viagem e iniciar rastreio ↗</a>` : ''}` : '<p>Este lote ainda não está vinculado a uma viagem. Na preparação, o ambiente fornece as medições; a rota ficará disponível após o carregamento em uma viagem.</p><a class="btn" href="#viagens">Abrir viagens ↗</a>');
     const trace = panel('Rastreabilidade', info('Cliente',lot.client) + info('Destino',lot.destination) + (publicActions ? `<div class="actions section-space">${publicActions}</div>` : ''));
-    body = `<div class="columns"><div class="stack">${measurements}${supplement}</div><div class="stack">${responsibility}${risk}${trace}</div></div>`;
+    body = `<div class="columns"><div class="stack">${measurements}${supplement}</div><div class="stack">${responsibility}${mapHint}${risk}${trace}</div></div>`;
   }
   const subtitle = [lot.id, lot.boxes != null ? `${number(lot.boxes)} caixas` : '', lot.weightKg != null ? `${number(lot.weightKg)} kg` : lot.weight].filter(Boolean).join(' / ');
   shell('<a href="#lotes" class="btn text">← Todos os lotes</a>' + heading(lotName(lot) || lot.id, subtitle, actions) + flow(lot)
     + (lot.pending ? '<div class="notice"><p><strong>Em trânsito · despacho a validar.</strong> A confirmação de quem assumiu a carga está pendente.</p></div>' : '')
-    + `<nav class="tabbar" aria-label="Detalhes do lote">${tabs.map(([name,label]) => `<button type="button" data-detail="${name}" class="${detailTab === name ? 'active' : ''}" aria-pressed="${detailTab === name}">${label}</button>`).join('')}</nav>${body}`, 'lotes',lot.id);
-  if (['visao','medicoes'].includes(detailTab)) cleanupView = drawReadings(list(measures?.items), list(resources.history?.items), lot);
+    + `${lot.phase===0 ? '<p class="muted">Preparação é a fase inicial: não há fase anterior para retornar.</p>' : !can(lot,'retornar') ? '<p class="muted">Retorno de fase indisponível para seu acesso ou para o estado atual do lote.</p>' : ''}<nav class="tabbar" aria-label="Detalhes do lote">${tabs.map(([name,label]) => `<button type="button" data-detail="${name}" class="${detailTab === name ? 'active' : ''}" aria-pressed="${detailTab === name}">${label}</button>`).join('')}</nav>${body}`, 'lotes',lot.id);
+  if (['visao','medicoes'].includes(detailTab)) {
+    const cleanChart=drawReadings(list(measures?.items),list(resources.history?.items),lot,{initialPeriod:'3'});
+    const cleanMap=resources.lotTrip && can(lot,'rota') ? drawMap(resources.lotTrip,resources.positions,resources.positionError,false,false,detailMapViewport) : null;
+    currentMapViewport=cleanMap?.viewport;
+    detailMapViewport=undefined;
+    cleanupView=()=>{cleanChart?.();cleanMap?.();currentMapViewport=undefined;};
+  }
+  attachRefresh('lote');
 }
 
 function analysisHTML(analysis, seal) {
@@ -306,8 +365,8 @@ function viewReport() {
 const tripStatus = trip => typeof trip.phase === 'number' ? phase(trip.phase) : ({planejada:'Planejada', aguardando:'Aguardando despacho',em_transito:'Em trânsito',concluida:'Concluída'})[trip.phase] || trip.phase || '—';
 const tripRoute = trip => [trip.origin, ...list(trip.stops).map(stop => stop.name)].filter(Boolean).join(' → ');
 function viewTrips() {
-  const rows = list(resources.trips).map(trip => `<tr><td><a href="#viagem/${key(trip.id)}"><strong>${esc(trip.id)} ↗</strong></a></td><td><strong>${esc(trip.vehicle || '—')}</strong><small>${esc(trip.carrier)}</small></td><td>${esc(tripRoute(trip) || '—')}</td><td>${list(trip.lotIds).length}</td><td>${tag(tripStatus(trip),'blue')}</td></tr>`);
-  shell(heading('Viagens','Veículos, lotes embarcados e entregas em um só lugar.', permitted('operar') ? button('＋ Nova viagem','new-trip',null,'primary') : '') + `<section class="panel">${table(['Viagem','Veículo e transportadora','Percurso','Lotes visíveis','Situação'],rows,'Nenhuma viagem disponível.')}</section>`, 'viagens','Viagens');
+  const rows = list(resources.trips).map(trip => `<tr data-catalog-row><td><a href="#viagem/${key(trip.id)}"><strong>${esc(trip.id)} ↗</strong></a></td><td><strong>${esc(trip.vehicle || '—')}</strong><small>${esc(trip.carrier)}</small></td><td>${esc(tripRoute(trip) || '—')}</td><td>${list(trip.lotIds).length}</td><td>${tag(tripStatus(trip),'blue')}</td></tr>`);
+  shell(heading('Viagens','Veículos, lotes embarcados e entregas em um só lugar.', permitted('operar') ? button('＋ Nova viagem','new-trip',null,'primary') : '') + filterControl('Filtrar viagens') + `<section class="panel">${table(['Viagem','Veículo e transportadora','Percurso','Lotes visíveis','Situação'],rows,'Nenhuma viagem disponível.')}</section>`, 'viagens','Viagens');
 }
 
 function viewTrip() {
@@ -316,20 +375,21 @@ function viewTrip() {
   const track = operate && !activeTracking && (!trip.tracking || trip.tracking.source === 'celular') ? button(trip.tracking ? 'Retomar rastreio no celular' : 'Iniciar rastreio no celular','start-tracking',trip.id,'primary') : '';
   const linked = list(resources.lots).filter(lot => String(lot.tripId || lot.trip) === String(trip.id) || list(trip.lotIds).some(id => String(id) === String(lot.id)));
   const stops = list(trip.stops).map(stop => `<div class="stop"><span class="stop-point" aria-hidden="true"></span><div><strong>${esc(stop.name)}</strong>${stop.receivedAt ? `<small>Recebimento em ${date(stop.receivedAt)}</small>` : ''}</div></div>`).join('');
-  const mapMarkup = '<div id="route-map" class="map" aria-label="Posições registradas da viagem"></div><p id="map-state" role="status" class="map-key"></p><div id="position-list"></div>';
+  const mapMarkup = `<p>GPS no celular: use um endereço seguro (HTTPS), permita a localização e mantenha esta página aberta durante a coleta.</p>${!window.isSecureContext && operate ? '<p class="notice" role="status">Este endereço permite consultar o mapa, mas a coleta de GPS exige HTTPS.</p>' : ''}<div id="route-map" class="map" aria-label="Posições registradas da viagem"></div><p id="map-state" role="status" class="map-key"></p><div class="actions section-space">${button('Atualizar mapa e posições','refresh')}</div><div id="position-list"></div>`;
   const stop = operate && trip.tracking && !activeTracking ? button('Encerrar fonte ativa','stop-remote-tracking',trip.id) : '';
   const dispatch = operate && linked.some(lot=>can(lot,'despachar')) ? button('Despachar viagem','dispatch-trip',trip.id) : '';
-  shell('<a href="#viagens" class="btn text">← Todas as viagens</a>' + heading(`Viagem ${trip.id}`, [trip.vehicle, trip.carrier, tripStatus(trip)].filter(Boolean).join(' · '), dispatch + track + stop)
+  shell('<a href="#viagens" class="btn text">← Todas as viagens</a>' + heading(`Viagem ${trip.id}`, [trip.vehicle, trip.carrier, tripStatus(trip)].filter(Boolean).join(' · '), dispatch + track + stop + (operate ? maintenance('trip',trip.id) : ''))
     + `<div class="columns">${panel('Localização da viagem',mapMarkup)}<div class="stack">${panel('Paradas previstas',trip.origin ? info('Origem',trip.origin) + (stops || empty('Nenhuma parada cadastrada.')) : stops || empty('Nenhuma parada cadastrada.'))}${panel('Responsabilidade',info('Transportadora',trip.carrier) + info('Responsável',trip.responsible) + info('Fonte de localização',trip.source === 'celular' ? 'Celular' : trip.source === 'externa' ? 'Sistema externo' : null) + (trip.tracking?.actor ? info('Fonte ativada por',trip.tracking.actor) : ''))}</div></div><section class="panel section-space"><div class="panel-head"><h2>Lotes da viagem</h2></div>${lotTable(linked)}</section>`, 'viagens', trip.id);
   cleanupView = drawMap(trip, resources.positions, resources.positionError, true);
 }
 
 const environmentType = value => ({camara:'Câmara fria',compartimento:'Compartimento'})[value] || value || 'Ambiente';
 function viewEnvironments() {
-  const cards = list(resources.environments).map(item => `<section class="panel environment"><span class="environment-symbol" aria-hidden="true">${item.type === 'camara' ? '❄' : '▧'}</span><h2>${esc(item.name)}</h2><p class="muted">${esc(environmentType(item.type))}</p>${info('Sensor',item.sensor || item.sensorId)}${info('Lotes associados',list(item.lotIds).join(', ') || 'Nenhum')}</section>`).join('');
-  const sensors = list(resources.sensors).map(sensor => `<tr><td><strong>${esc(sensor.name)}</strong>${sensor.channel ? `<small>Canal ${esc(sensor.channel)}</small>` : ''}</td><td>${esc(sensor.type === 'thingspeak' ? 'ThingSpeak' : sensor.type === 'manual' ? 'Manual' : sensor.type)}</td><td>${esc(list(resources.environments).find(item => item.id === sensor.environmentId)?.name || 'Sem vínculo')}</td><td>${date(sensor.latestAt)}</td><td><div class="actions">${permitted('operar') ? (sensor.environmentId ? button('Desvincular','unlink-sensor',sensor.id) : button('Vincular','link-sensor',sensor.id)) + (sensor.type === 'manual' ? button('Registrar leitura','manual-reading',sensor.id) : '') : ''}</div></td></tr>`);
-  shell(heading('Ambientes e sensores','Acompanhe as fontes de medição da operação.',permitted('operar') ? button('＋ Novo ambiente','new-environment',null,'primary') : '') + (cards ? `<div class="cards-three">${cards}</div>` : panel('Ambientes',empty('Nenhum ambiente cadastrado.')))
+  const cards = list(resources.environments).map(item => `<section class="panel environment" data-catalog-row><span class="environment-symbol" aria-hidden="true">${item.type === 'camara' ? '❄' : '▧'}</span><h2>${esc(item.name)}</h2><p class="muted">${esc(environmentType(item.type))}</p>${info('Sensor',item.sensor || item.sensorId)}${info('Lotes associados',list(item.lotIds).join(', ') || 'Nenhum')}${permitted('operar') ? `<div class="actions section-space">${maintenance('environment',item.id)}</div>` : ''}</section>`).join('');
+  const sensors = list(resources.sensors).map(sensor => `<tr data-catalog-row><td><strong>${esc(sensor.name)}</strong>${sensor.channel ? `<small>Canal ${esc(sensor.channel)}</small>` : ''}</td><td>${esc(sensor.type === 'thingspeak' ? 'ThingSpeak' : sensor.type === 'manual' ? 'Manual' : sensor.type)}</td><td>${esc(list(resources.environments).find(item => item.id === sensor.environmentId)?.name || 'Sem vínculo')}</td><td>${date(sensor.latestAt)}</td><td><div class="actions">${permitted('operar') ? (sensor.environmentId ? button('Mover vínculo','link-sensor',sensor.id)+button('Desvincular','unlink-sensor',sensor.id) : button('Vincular','link-sensor',sensor.id)) + (sensor.type === 'manual' ? button('Registrar leitura','manual-reading',sensor.id) : '') + maintenance('sensor',sensor.id) : ''}</div></td></tr>`);
+  shell(heading('Ambientes e sensores','Acompanhe as fontes de medição da operação.',permitted('operar') ? button('＋ Novo ambiente','new-environment',null,'primary') : '') + filterControl('Filtrar ambientes e sensores') + (cards ? `<div class="cards-three">${cards}</div>` : panel('Ambientes',empty('Nenhum ambiente cadastrado.')))
     + `<section class="panel section-space"><div class="panel-head"><h2>Sensores cadastrados</h2><div class="actions">${permitted('operar') ? button('＋ Novo sensor','new-sensor') : ''}${(permitted('integrar') || permitted('operar')) && list(resources.sensors).some(sensor=>sensor.type==='thingspeak') ? button('Sincronizar ThingSpeak','sync') : ''}</div></div>${table(['Sensor','Fonte','Ambiente','Última medição','Ações'],sensors,'Nenhum sensor cadastrado.')}</section>`, 'ambientes','Ambientes e sensores');
+  attachRefresh('ambientes');
 }
 
 function viewAlerts() {
@@ -365,7 +425,7 @@ function viewSettings() {
 }
 
 function viewPlatform() {
-  const rows = list(resources.companies).map(item => `<tr><td><strong>${esc(item.nome)}</strong></td><td>${tag(item.ativo ? 'Ativa' : 'Inativa',item.ativo ? 'green' : '')}</td><td><div class="actions">${button('Editar','edit-company',item.id)}${item.ativo ? button('Convidar administrador','invite-company-admin',item.id) : ''}</div></td></tr>`);
+  const rows = list(resources.companies).map(item => `<tr><td><strong>${esc(item.nome)}</strong></td><td>${tag(item.ativo ? 'Ativa' : 'Inativa',item.ativo ? 'green' : '')}</td><td><div class="actions">${button('Editar','edit-company',item.id)}${item.ativo ? button('Convidar administrador','invite-company-admin',item.id)+button('Desativar empresa','deactivate-company',item.id,'danger') : ''}</div></td></tr>`);
   shell(heading('Empresas na plataforma','Cadastro e situação das organizações.',button('＋ Nova empresa','new-company',null,'primary')) + `<section class="panel">${table(['Empresa','Situação','Ações'],rows,'Nenhuma empresa cadastrada.')}</section>`, 'empresas','Empresas');
 }
 
@@ -386,7 +446,7 @@ async function positions(id, signal) {
 }
 
 const fetchRoutes = {
-  inicio: {lots:'/lotes',trips:'/viagens',alerts:'/alertas'},
+  inicio: {},
   viagens: {trips:'/viagens'}, ambientes: {environments:'/ambientes',sensors:'/sensores'},
   alertas: {alerts:'/alertas'}, etiquetas: {lots:'/lotes'}, empresas: {companies:'/empresas'}
 };
@@ -394,7 +454,11 @@ const views = {inicio:viewOverview,lotes:viewLots,lote:viewDetail,laudo:viewRepo
 
 async function loadData(screen, id, signal, modifier) {
   const endpoints = {...fetchRoutes[screen]};
-  if (screen === 'lotes') endpoints.lots = lotListPath();
+  if (screen === 'lotes') {
+    readLotQuery(route()[3] || '');
+    if(lotFilterError)return {lots:[]};
+    endpoints.lots = lotListPath();
+  }
   if (screen === 'lote') {
     const path = lotPath(id);
     const lot = await api(path,{signal});
@@ -407,7 +471,13 @@ async function loadData(screen, id, signal, modifier) {
       }
     }
     const entries = await Promise.all(Object.entries(endpoints).map(async ([label,path]) => [label,await api(path,{signal})]));
-    return {lot,...Object.fromEntries(entries)};
+    const data={lot,...Object.fromEntries(entries)};
+    const tripId=lot.tripId || lot.trip;
+    if (tripId && can(lot,'rota') && ['visao','medicoes'].includes(detailTab)) {
+      try { const [trip,location]=await Promise.all([api(tripPath(tripId),{signal}),positions(tripId,signal)]);Object.assign(data,{lotTrip:trip},location); }
+      catch(error){if(error.name==='AbortError')throw error;data.lotMapError=error.message;}
+    }
+    return data;
   }
   if (screen === 'viagem') Object.assign(endpoints,{trip:tripPath(id),lots:'/lotes'});
   if (screen === 'laudo') {
@@ -428,16 +498,70 @@ async function loadData(screen, id, signal, modifier) {
   }
   const entries = await Promise.all(Object.entries(endpoints).map(async ([label,path]) => [label,await api(path,{signal,withoutCompany:screen === 'empresas'})]));
   const data = Object.fromEntries(entries);
-  if (screen === 'inicio') {
-    const trip = list(data.trips).find(item => item.phase === 2 || item.phase === 'em_transito');
-    if (trip) Object.assign(data,await positions(trip.id,signal));
-  }
   if (screen === 'viagem') Object.assign(data,await positions(id,signal));
   if (screen === 'etiquetas') data.qrConfig = await configPromise;
   return data;
 }
 
+function attachRefresh(screen) {
+  const root=app.querySelector('main');
+  const currentSession=session, enterprise=company()?.id, currentRoute=location.hash;
+  const id=route()[1], tab=detailTab, offset=readingsOffset, historyPage=historyOffset;
+  const valid=()=>session===currentSession&&company()?.id===enterprise&&location.hash===currentRoute&&root.isConnected&&detailTab===tab&&readingsOffset===offset&&historyOffset===historyPage;
+  const busy=()=>document.hidden||modal.open||navigationOpen||Boolean(app.querySelector('button[data-action]:disabled'));
+  const fingerprint=data=>JSON.stringify(data,(key,value)=>key==='ageSeconds'?undefined:value);
+  const snapshot=fingerprint({data:resources,access:context});
+  const status=document.createElement('p');status.dataset.refreshStatus='';status.setAttribute('role','status');status.className='muted';root.prepend(status);
+  const stop=startRefresh({
+    paused:busy,isCurrent:valid,
+    fetchData:async signal=>{
+      const [data,access]=await Promise.all([loadData(screen,id,signal),api('/contexto',{signal})]);
+      return {data,access};
+    },
+    accept:({data,access})=>{
+      status.textContent='';
+      if(access?.empresa?.id!==enterprise){
+        failure({status:403,message:'O acesso à empresa mudou. Selecione uma empresa novamente.'},screen);
+        return;
+      }
+      const next=fingerprint({data,access});
+      if(next===snapshot)return;
+      const scroll=[scrollX,scrollY];
+      const savedFocus=rememberFocus(app);
+      const controls=[...root.querySelectorAll('input,select')].filter(el=>el.id||el.hasAttribute('data-catalog-filter')).map(el=>({id:el.id,filter:el.hasAttribute('data-catalog-filter'),value:el.value}));
+      const opened=[...root.querySelectorAll('details')].map(el=>el.open);
+      if(screen==='lote')detailMapViewport=currentMapViewport?.();
+      context=access;
+      const rule=nav.find(([path])=>path===screen)?.[3];
+      if(rule&&!permitted(rule)){
+        failure({status:403,message:'Seu acesso a esta página foi revogado.'},screen);
+        return;
+      }
+      resources=data;
+      views[screen]();
+      for(const item of controls){
+        const target=item.filter?app.querySelector('[data-catalog-filter]'):document.getElementById(item.id);
+        if(!target)continue;
+        target.value=item.value;
+        target.dispatchEvent(new Event(item.filter?'input':'change',{bubbles:true}));
+      }
+      app.querySelectorAll('main details').forEach((el,index)=>{el.open=opened[index]||false;});
+      restoreFocus(app,savedFocus);
+      scrollTo(...scroll);
+    },
+    onError:error=>{
+      if([401,403,404].includes(error.status)){failure(error,screen);return;}
+      status.textContent='Não foi possível atualizar os dados agora. As informações anteriores foram mantidas; tentaremos novamente.';
+    }
+  });
+  const clean=cleanupView;
+  cleanupView=()=>{stop();clean?.();};
+}
+
 async function load({focus} = {}) {
+  setNavigation(false,false);
+  cleanupView?.();
+  cleanupView=undefined;
   request?.abort();
   lotRequest?.abort();
   clearTimeout(lotSearchTimer);
@@ -521,6 +645,9 @@ async function chooseCompany(values) {
 }
 
 async function handleAction(action, id, opener) {
+  if(action==='nav-toggle'){setNavigation(!navigationOpen);return;}
+  if(action==='nav-close'){setNavigation(false);return;}
+  if(action==='company'||action==='logout')setNavigation(false);
   if (action === 'close') { modal.close(); return; }
   if (action === 'refresh') { await load({focus:'#conteudo'}); return; }
   if (action === 'lot-page') {
@@ -529,6 +656,7 @@ async function handleAction(action, id, opener) {
     return;
   }
   if (action === 'logout') {
+    cleanupView?.();cleanupView=undefined;
     const previous = session;
     await closeTracking('Sessão encerrada pelo operador.');
     try { await post('/logout',undefined,{withoutCompany:true}); }
@@ -544,6 +672,7 @@ async function handleAction(action, id, opener) {
   if (action === 'readings-page') { readingsOffset = Math.max(0,(resources.readings?.offset || 0) + Number(id)*500); await load(); return; }
   if (action === 'history-page') { historyOffset = Math.max(0,historyOffset + Number(id)*100); await load(); return; }
   if (action === 'start-tracking') { await startTracking(resources.trip); await load(); return; }
+  if (action === 'retry-position') { await retryPosition(); return; }
   if (action === 'stop-tracking') { await closeTracking(); toast('Rastreio encerrado.'); await load(); return; }
   if (action === 'sync') {
     const result = await post('/sincronizar');
@@ -629,8 +758,16 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.matches('[data-catalog-filter]')) {
+    const text=event.target.value.trim().toLocaleLowerCase('pt-BR');
+    const rows=[...document.querySelectorAll('[data-catalog-row]')];
+    rows.forEach(row=>{row.hidden=!row.textContent.toLocaleLowerCase('pt-BR').includes(text);});
+    const status=document.querySelector('[data-filter-empty]');if(status) status.hidden=!rows.length || rows.some(row=>!row.hidden);
+    return;
+  }
   if (event.target.id !== 'lot-search') return;
   search = event.target.value;
+  writeLotQuery();
   lotRequest?.abort();
   clearTimeout(lotSearchTimer);
   document.getElementById('lot-results').setAttribute('aria-busy','true');
@@ -640,8 +777,13 @@ document.addEventListener('input', event => {
 document.addEventListener('change', event => {
   if (event.target.id === 'phase-filter') {
     phaseFilter = event.target.value;
+    if(phaseFilter)lotFilters.fase=Number(phaseFilter);else delete lotFilters.fase;
+    if(phaseFilter!=='3'){delete lotFilters.recebido_desde;delete lotFilters.recebido_ate;}
+    lotFilterError='';
+    lotOffset=0;
+    writeLotQuery();
     clearTimeout(lotSearchTimer);
-    refreshLots(0);
+    load({focus:'#phase-filter'});
   }
   const id = event.target.dataset.select;
   if (id != null) {
@@ -698,6 +840,22 @@ modal.addEventListener('close',()=>{
   modal.replaceChildren();
   const opener = modalOpener;
   modalOpener = undefined;
-  if (opener?.isConnected && !opener.disabled) opener.focus({preventScroll:true});
+  requestAnimationFrame(()=>{
+    const attributes = ['action','id','detail','settings','view'];
+    const matches = candidate => attributes.every(attribute => candidate.dataset[attribute] === opener?.dataset[attribute]);
+    const target = opener?.isConnected ? opener : opener ? [...app.querySelectorAll('button')].find(matches) : null;
+    if (target?.isConnected && !target.disabled && target.getClientRects().length) target.focus({preventScroll:true});
+    else if(mobileNavigation.matches)app.querySelector('[data-action="nav-toggle"]')?.focus({preventScroll:true});
+  });
+});
+mobileNavigation.addEventListener('change',()=>setNavigation(false,false));
+document.addEventListener('keydown',event=>{
+  if(!navigationOpen)return;
+  if(event.key==='Escape'){event.preventDefault();setNavigation(false);return;}
+  if(event.key!=='Tab')return;
+  const controls=[...app.querySelector('.sidebar').querySelectorAll('a[href],button:not(:disabled),[tabindex="0"]')].filter(control=>control.getClientRects().length);
+  const first=controls[0],last=controls.at(-1);
+  if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
+  else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
 });
 load();

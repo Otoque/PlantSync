@@ -255,3 +255,6 @@ details > summary { margin-bottom:9px; }
   .public-page .panel { padding:20px; }
 }
 @media print { .qr-link { display:none; } }
+
+.audit-values {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem;max-height:20rem;overflow:auto;}
+.environment .actions {flex-wrap:wrap;}

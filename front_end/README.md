@@ -27,4 +27,18 @@ O painel utiliza a API `/api/v1`, com empresas, papéis e permissões. O mapa ca
 
 O painel distingue o percurso observado de uma rota planejada quando ela foi registrada. Os arquivos regionais e catálogos antigos não representam GPS nem são preenchidos automaticamente com movimento simulado.
 
-O QR atual abre `publico-lote.html?codigo=...` com um resumo do lote. Gráfico e histórico ficam no laudo autenticado ou no link secreto com validade e revogação. Os critérios do selo estão pendentes: a avaliação não declara liberação automática da carga. Configurações locais e segredos permanecem fora do Git.
+O QR atual abre `publico-lote.html?codigo=...` com conservação, gráfico, medições e estado do selo sem login. As leituras são paginadas e os extremos do histórico completo ficam separados dos valores do recorte exibido. A rota aparece após todos os participantes da viagem serem recebidos e contém apenas o período de transporte do lote consultado. Reabrir uma fase volta a ocultar a rota em novas consultas. Dados de clientes, veículos, responsáveis e registros internos permanecem restritos; o laudo autenticado e suas revisões mantêm acesso próprio.
+
+**Atualizar dados** consulta a situação atual. Tabelas longas ficam em seções expansíveis. Se gráfico ou mapa não carregar, os dados continuam disponíveis em tabela. Arquivos de trajeto em `mapas/publicos/` não são mais publicados: a API aplica a regra de conclusão também no proxy da rede local. Se a publicação usar servidor estático próprio, bloqueie esse diretório nele.
+
+Os critérios do selo continuam pendentes: a avaliação não declara liberação automática da carga. Configurações locais e segredos permanecem fora do Git.
+
+## Painel V6
+
+A visão geral usa o ciclo real da operação. Clique em uma etapa para abrir os lotes já filtrados; o endereço preserva o filtro ao recarregar. Preparação, despacho e trânsito mostram os ativos atuais. Recebidos considera o dia no fuso configurado no perfil. O bloco de pendências usa a última leitura autorizada e os despachos pendentes; não substitui o gráfico histórico.
+
+O mapa reúne uma posição por viagem autorizada em andamento. Vários lotes no mesmo caminhão não criam marcadores duplicados. Viagens sem GPS permanecem na lista, sem posição inventada. Selecione uma viagem para consultar seu percurso e sua tabela de posições. O mapa usa o GPS registrado por celular ou integração, sem solicitar a localização de quem apenas acompanha o painel. Posição com mais de 15 minutos é identificada como antiga.
+
+O painel consulta resumo, páginas da frota e dois recortes de até cinco lotes (recentes e pendências). Atualiza 30 segundos após concluir a consulta anterior; pausa quando a aba fica oculta. Falhas aumentam a espera para 60 ou 120 segundos e respeitam `Retry-After`. Há limite de 15 segundos por ciclo de consulta. O botão **Atualizar acompanhamento** permite tentar novamente. Erro parcial identifica que os dados anteriores não foram atualizados. Trocar empresa, navegar ou sair cancela o acompanhamento anterior. O enquadramento é preservado nas atualizações; **Enquadrar todas** reposiciona o mapa.
+
+Em telas menores, abra o menu pelo botão superior. O menu aceita teclado e Escape. Se a cartografia falhar, a lista de viagens e a tabela do percurso continuam disponíveis. GPS real pelo navegador do celular requer HTTPS e permissão de localização; consulte [Rastreio no celular](../docs/RASTREIO-NO-CELULAR.md).
