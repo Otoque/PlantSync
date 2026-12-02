@@ -9,7 +9,9 @@ Contrato completo: docs/api-contrato.md
 """
 
 from contextlib import asynccontextmanager
+import asyncio
 import logging
+from posixpath import normpath
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -45,6 +47,7 @@ from services.erros import (
     ErroThingSpeak,
 )
 from services.frutas import cadastrar_frutas_iniciais
+from services.sincronizacao_automatica import SincronizadorAutomatico
 
 
 def garantir_colunas_2fa(eng):
@@ -82,7 +85,13 @@ async def ao_iniciar(app):
         ) is not None
         app.state.operacao_inicializada = sessao.query(Conta.id).first() is not None
     avisar_se_a_chave_for_invalida(PLANTSYNC_CHAVE_DISPOSITIVO)
-    yield
+    sincronizador = SincronizadorAutomatico(SessaoLocal)
+    app.state.sincronizador = sincronizador
+    sincronizador.iniciar()
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(sincronizador.parar)
 
 
 app = FastAPI(title="PlantSync API", version="1.0", lifespan=ao_iniciar)
@@ -110,7 +119,14 @@ app.include_router(operacao.router)
 
 @app.middleware("http")
 async def proteger_historico_convertido(request: Request, call_next):
-    caminho = request.url.path
+    caminho = request.scope['path']
+    prefixo = request.scope.get('root_path', '').rstrip('/')
+    if prefixo and (caminho == prefixo or caminho.startswith(prefixo + '/')):
+        caminho = caminho[len(prefixo):] or '/'
+    normalizado = normpath('/' + caminho.replace('\\', '/').lstrip('/')).lower()
+    if normalizado == '/mapas/publicos' or normalizado.startswith('/mapas/publicos/'):
+        return JSONResponse(status_code=404, content={"erro": "Consulte a rota pela página pública do lote."},
+                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     acesso_legado = caminho.startswith("/api/") and not caminho.startswith("/api/v1/")
     consulta_publica = request.method in {"GET", "HEAD", "OPTIONS"} and (
         caminho in {"/api/saude", "/api/dispositivo/faixa"}
@@ -130,7 +146,7 @@ async def proteger_historico_convertido(request: Request, call_next):
             "integracao_restrita integracao_id=%d empresa_id=%d metodo=%s rota=%s status=%d",
             integracao_id, empresa_id, request.method, rota, resposta.status_code,
         )
-    if caminho.startswith(("/api/v1/", "/api/laudos/")):
+    if caminho.startswith(("/api/v1/", "/api/laudos/", "/api/publico/")):
         resposta.headers["Cache-Control"] = "no-store"
         resposta.headers["Referrer-Policy"] = "no-referrer"
     return resposta

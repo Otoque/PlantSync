@@ -1,6 +1,7 @@
 """Sensores, medições, conservação e laudos da operação."""
 
 import hashlib
+import logging
 from datetime import timedelta
 from itertools import groupby
 from os import getenv
@@ -12,13 +13,14 @@ from sqlalchemy.dialects.postgresql import insert as inserir_postgresql
 from sqlalchemy.dialects.sqlite import insert as inserir_sqlite
 from sqlalchemy.exc import IntegrityError
 
+from models.contas import Empresa
 from models.operacao import (
     Ambiente, FonteSensor, LaudoOperacional, LeituraFonte, LoteOperacional, Ocorrencia,
     Permanencia, RevisaoLaudo, Viagem, VinculoSensor,
 )
 from security.audit_log import log_security_block
 from services import analise, thingspeak
-from services.acessos import exigir
+from services.acessos import bloquear_empresa, exigir
 from services.datas import agora_utc, hora_recife, para_utc
 from services.erros import ErroThingSpeak
 from services.operacao import acoes_lote, eventos_lote, obter_fluxo, permanencias
@@ -27,10 +29,14 @@ from services.operacao_acesso import (
     lotes_visiveis, registrar_evento, utc,
 )
 from services.sincronizacao import FOLGA_DO_RELOGIO, MARGEM_DE_ATRASO
+from services.cadastros import arquivo, exigir_ativo, filtro_ativos, nome_historico
+from services.conservacao_publica import documento_publico
+from services.rastreamento_publico import rota_publica
 
 
 METODO = "graus-hora-segmentados-v1"
 MAIOR_INTERVALO_ANALITICO = timedelta(hours=1)
+IDADE_DE_REFERENCIA = timedelta(minutes=5)
 
 
 def dentro(coluna, inicio, fim):
@@ -42,6 +48,7 @@ def sensores_no_ambiente(sessao, ambiente_id, horario=None):
     return sessao.scalar(select(FonteSensor).join(VinculoSensor).where(
         VinculoSensor.ambiente_id == ambiente_id, VinculoSensor.inicio <= horario,
         or_(VinculoSensor.fim.is_(None), VinculoSensor.fim > horario),
+        filtro_ativos(FonteSensor, "sensor"),
     ).limit(1))
 
 
@@ -50,10 +57,11 @@ def dados_ambiente(sessao, ambiente, ctx):
     lotes = sessao.scalars(select(LoteOperacional.codigo).where(
         LoteOperacional.ambiente_id == ambiente.id, LoteOperacional.empresa_id == ctx.empresa.id,
         LoteOperacional.fase < 3,
+        filtro_ativos(LoteOperacional, "lote"),
     ).order_by(LoteOperacional.codigo))
-    return {"id": ambiente.id, "name": ambiente.nome, "type": ambiente.tipo,
+    return {"id": ambiente.id, "name": nome_historico(sessao, "ambiente", ambiente.id, ambiente.nome), "type": ambiente.tipo,
             "sensorId": fonte.id if fonte else None, "sensor": fonte.nome if fonte else None,
-            "lotIds": list(lotes)}
+            "lotIds": list(lotes), "version": ambiente.versao}
 
 
 def dados_sensor(sessao, fonte):
@@ -65,8 +73,8 @@ def dados_sensor(sessao, fonte):
     ultima = sessao.scalar(select(func.max(LeituraFonte.data_hora)).where(
         LeituraFonte.fonte_id == fonte.id, LeituraFonte.data_hora <= agora,
     ))
-    return {"id": fonte.id, "name": fonte.nome, "type": fonte.tipo, "channel": fonte.canal,
-            "environmentId": ambiente_id, "latestAt": utc(ultima)}
+    return {"id": fonte.id, "name": nome_historico(sessao, "sensor", fonte.id, fonte.nome), "type": fonte.tipo, "channel": fonte.canal,
+            "environmentId": ambiente_id, "latestAt": utc(ultima), "version": fonte.versao}
 
 
 def sensor_da_empresa(sessao, ctx, sensor_id):
@@ -80,6 +88,7 @@ def sensor_da_empresa(sessao, ctx, sensor_id):
             resource_id=sensor_id,
         )
         erro(404, "Sensor indisponível.")
+    exigir_ativo(sessao, "sensor", fonte.id)
     return fonte
 
 
@@ -141,8 +150,11 @@ def consulta_leituras(lote, comp=None, inicio=None, fim=None, fase=None):
     return consulta
 
 
-def leitura_json(registro, quebra=False):
+def leitura_json(registro, quebra=False, sessao=None):
     leitura, fonte, ambiente, trecho, _ = registro
+    if sessao is not None:
+        fonte = nome_historico(sessao, "sensor", leitura.fonte_id, fonte)
+        ambiente = nome_historico(sessao, "ambiente", trecho.ambiente_id, ambiente)
     return {"entry_id": leitura.entry_id, "data_hora": utc(leitura.data_hora),
             "recebida_em": utc(leitura.recebida_em), "temperatura_c": leitura.temperatura_c,
             "umidade_pct": leitura.umidade_pct, "luminosidade_lux": leitura.luminosidade_lux,
@@ -231,7 +243,7 @@ def leituras_lote(sessao, lote, comp=None, inicio=None, fim=None, fase=None, off
         for grupo in segmentos(registros):
             for local, registro in enumerate(grupo):
                 if offset <= indice < offset + limit:
-                    items.append(leitura_json(registro, local == 0 or not items))
+                    items.append(leitura_json(registro, local == 0 or not items, sessao))
                 indice += 1
             if indice >= offset + limit:
                 break
@@ -249,6 +261,36 @@ def peso_formatado(peso):
     return f"{peso:,.2f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,")) + " kg"
 
 
+def monitoramento_lote(sessao, lote, registro, comp=None):
+    ultima = registro[0] if registro is not None else None
+    idade = max(0, int((agora_utc() - ultima.data_hora).total_seconds())) if ultima else None
+    estado = "aguardando_leitura"
+    mensagem = "Aguardando a primeira medição deste lote. Sincronize o sensor para atualizar."
+    diagnostico = {"state": estado, "message": mensagem, "ageSeconds": idade}
+    if lote.fase == 3:
+        diagnostico.update(state="encerrado", message="Monitoramento encerrado no recebimento do lote.")
+        return diagnostico
+    if ultima:
+        diagnostico.update(state="desatualizado" if idade > IDADE_DE_REFERENCIA.total_seconds() else "atualizado",
+                           message="Sem nova medição nos últimos 5 minutos." if idade > IDADE_DE_REFERENCIA.total_seconds()
+                           else "Medição recebida durante o acompanhamento deste lote.")
+    if comp is not None:
+        return diagnostico
+    ambiente = sessao.get(Ambiente, lote.ambiente_id) if lote.ambiente_id else None
+    fonte = sensores_no_ambiente(sessao, ambiente.id) if ambiente else None
+    diagnostico.update(environmentName=nome_historico(sessao, "ambiente", ambiente.id, ambiente.nome) if ambiente else None,
+                       sensorName=fonte.nome if fonte else None, sourceLatestAt=None)
+    if fonte is None:
+        diagnostico.update(state="sem_sensor", message="O ambiente atual do lote está sem sensor. Vincule um sensor a esse ambiente para acompanhar as próximas medições.")
+    else:
+        ultima_fonte = sessao.scalar(select(func.max(LeituraFonte.data_hora)).where(
+            LeituraFonte.fonte_id == fonte.id, LeituraFonte.data_hora <= agora_utc()))
+        diagnostico["sourceLatestAt"] = utc(ultima_fonte)
+        if ultima is None and ultima_fonte is not None:
+            diagnostico.update(state="sem_leituras_no_lote", message="Há medições do sensor, mas nenhuma dentro da permanência deste lote no ambiente. As próximas medições válidas serão associadas após a sincronização.")
+    return diagnostico
+
+
 def dados_lote(sessao, ctx, lote, comp=None, detalhe=False):
     if comp is None:
         comp = concessao(sessao, ctx, lote)
@@ -257,7 +299,7 @@ def dados_lote(sessao, ctx, lote, comp=None, detalhe=False):
     viagem = sessao.get(Viagem, lote.viagem_id) if lote.viagem_id else None
     rota_concedida = not comp or "rota" in comp.direitos
     ambiente = sessao.get(Ambiente, lote.ambiente_id) if lote.ambiente_id and not comp else None
-    ultima = leitura_json(registro) if registro is not None else None
+    ultima = leitura_json(registro, sessao=sessao) if registro is not None else None
 
     def revela(data):
         if not data or not comp:
@@ -275,7 +317,8 @@ def dados_lote(sessao, ctx, lote, comp=None, detalhe=False):
             fim_espera = min(fim_espera, comp.fim_dados)
         tempo_espera = fim_espera - carregado
     fonte = sensores_no_ambiente(sessao, ambiente.id) if ambiente else None
-    sensor = (f"{ambiente.nome} · {fonte.nome}" if fonte else ambiente.nome) if ambiente else None
+    nome_ambiente = nome_historico(sessao, "ambiente", ambiente.id, ambiente.nome) if ambiente else None
+    sensor = (f"{nome_ambiente} · {fonte.nome}" if fonte else nome_ambiente) if ambiente else None
     if sensor is None and ultima:
         sensor = f"{ultima['ambiente']} · {ultima['fonte']}"
     resultado = {
@@ -296,6 +339,8 @@ def dados_lote(sessao, ctx, lote, comp=None, detalhe=False):
         "departed": hora_recife(despachado).split()[0] if despachado else None,
         "preparedAt": utc(preparado), "loadedAt": utc(carregado), "departedAt": utc(despachado),
         "receivedAt": utc(recebido), "latestAt": ultima["data_hora"] if ultima else None,
+        "humidity": ultima["umidade_pct"] if ultima else None,
+        "monitoring": monitoramento_lote(sessao, lote, registro, comp),
         "waitMinutes": max(0, int(tempo_espera.total_seconds() / 60)) if tempo_espera is not None else None,
         "version": lote.versao, "flowVersion": lote.fluxo_versao,
         "publicCode": lote.codigo_publico,
@@ -328,38 +373,99 @@ def ingerir_leitura(sessao, fonte, dados, limite):
     return "nova"
 
 
+def fontes_sincronizaveis():
+    return select(FonteSensor).join(Empresa, Empresa.id == FonteSensor.empresa_id).where(
+        Empresa.ativo.is_(True), FonteSensor.tipo == "thingspeak", FonteSensor.canal > 0,
+        filtro_ativos(FonteSensor, "sensor"),
+    )
+
+
+def sincronizar_fonte(sessao, fonte_id, desde=None, *, cancelado=None, transporte=None):
+    """Importação por fonte; nenhuma identidade ou permissão artificial é necessária."""
+    fonte = sessao.scalar(fontes_sincronizaveis().where(FonteSensor.id == fonte_id))
+    if fonte is None or (cancelado and cancelado()):
+        return None
+    empresa_id, canal = fonte.empresa_id, fonte.canal
+    limite = agora_utc() + FOLGA_DO_RELOGIO
+    ultima = sessao.scalar(select(func.max(LeituraFonte.data_hora)).where(
+        LeituraFonte.fonte_id == fonte_id, LeituraFonte.data_hora <= limite,
+    ))
+    inicio = desde if desde is not None else (ultima - MARGEM_DE_ATRASO if ultima else None)
+    chave = getenv(f"PLANTSYNC_THINGSPEAK_CHAVE_{empresa_id}_{canal}")
+    # Não manter transação/conexão reservada durante a espera externa.
+    sessao.commit()
+    argumentos = {"desde": inicio, "chave_leitura": chave}
+    if cancelado is not None:
+        argumentos["cancelado"] = cancelado
+    recebidas = (transporte or thingspeak.buscar_leituras)(canal, **argumentos)
+    if cancelado and cancelado():
+        raise thingspeak.SincronizacaoCancelada()
+    # A suspensão, edição e arquivo também usam a trava da empresa.
+    bloquear_empresa(sessao, empresa_id)
+    fonte = sessao.scalar(fontes_sincronizaveis().where(
+        FonteSensor.id == fonte_id, FonteSensor.empresa_id == empresa_id, FonteSensor.canal == canal,
+    ).execution_options(populate_existing=True))
+    if fonte is None:
+        sessao.rollback()
+        return None
+    contagem = {"nova": 0, "descartada": 0, "repetida": 0}
+    for leitura in recebidas:
+        if cancelado and cancelado():
+            sessao.rollback()
+            raise thingspeak.SincronizacaoCancelada()
+        contagem[ingerir_leitura(sessao, fonte, leitura, limite)] += 1
+    if cancelado and cancelado():
+        sessao.rollback()
+        raise thingspeak.SincronizacaoCancelada()
+    confirmar(sessao)
+    return {"sensorId": fonte_id, "recebidas": len(recebidas),
+            "novas": contagem["nova"], "descartadas": contagem["descartada"]}
+
+
 def sincronizar(sessao, ctx, sensor_id=None, desde=None):
     exigir(ctx, "integrar" if ctx.integracao or "operar" not in ctx.permissoes else "operar")
-    consulta = select(FonteSensor).where(FonteSensor.empresa_id == ctx.empresa.id, FonteSensor.tipo == "thingspeak")
+    consulta = fontes_sincronizaveis().where(FonteSensor.empresa_id == ctx.empresa.id)
     if sensor_id:
         sensor_da_empresa(sessao, ctx, sensor_id)
         consulta = consulta.where(FonteSensor.id == sensor_id)
-    fontes = [fonte for fonte in sessao.scalars(consulta) if escopo(ctx, "sensor", fonte.id)]
+    fontes = [fonte.id for fonte in sessao.scalars(consulta) if escopo(ctx, "sensor", fonte.id)]
     canais, falhas = [], []
-    for fonte in fontes:
-        limite = agora_utc() + FOLGA_DO_RELOGIO
-        ultima = sessao.scalar(select(func.max(LeituraFonte.data_hora)).where(
-            LeituraFonte.fonte_id == fonte.id, LeituraFonte.data_hora <= limite,
-        ))
-        inicio = desde if desde is not None else (ultima - MARGEM_DE_ATRASO if ultima else None)
-        chave = getenv(f"PLANTSYNC_THINGSPEAK_CHAVE_{fonte.empresa_id}_{fonte.canal}")
+    for fonte_id in fontes:
         try:
-            recebidas = thingspeak.buscar_leituras(fonte.canal, desde=inicio, chave_leitura=chave)
+            canal = sincronizar_fonte(sessao, fonte_id, desde)
+            if canal is not None:
+                canais.append(canal)
         except ErroThingSpeak:
-            falhas.append({"sensorId": fonte.id, "mensagem": "Não foi possível ler o canal do sensor."})
-            continue
-        contagem = {"nova": 0, "descartada": 0, "repetida": 0}
-        reservar(sessao, FonteSensor, [fonte.id])
-        for leitura in recebidas:
-            contagem[ingerir_leitura(sessao, fonte, leitura, limite)] += 1
-        canais.append({"sensorId": fonte.id, "recebidas": len(recebidas),
-                       "novas": contagem["nova"], "descartadas": contagem["descartada"]})
-        confirmar(sessao)
-    if fontes and not canais:
+            sessao.rollback()
+            falhas.append({"sensorId": fonte_id, "mensagem": "Não foi possível ler o canal do sensor."})
+    if falhas and not canais:
         erro(503, "Não foi possível sincronizar os sensores selecionados.")
-    gerar_ocorrencias(sessao, ctx.empresa.id)
+    if not analisar_empresa(sessao, ctx.empresa.id):
+        falhas.append({"sensorId": None, "mensagem": "Não foi possível atualizar as ocorrências agora."})
     return {"novas": sum(c["novas"] for c in canais), "recebidas": sum(c["recebidas"] for c in canais),
             "descartadas": sum(c["descartadas"] for c in canais), "canais": canais, "falhas": falhas}
+
+
+def analisar_empresa(sessao, empresa_id, cancelado=None):
+    """Análise após todas as fontes, independente dos commits de telemetria."""
+    if cancelado and cancelado():
+        return False
+    try:
+        empresa = bloquear_empresa(sessao, empresa_id)
+        if not empresa.ativo or (cancelado and cancelado()):
+            sessao.rollback()
+            return False
+        gerar_ocorrencias(sessao, empresa_id)
+        if cancelado and cancelado():
+            sessao.rollback()
+            return False
+        confirmar(sessao)
+        return True
+    except Exception:
+        sessao.rollback()
+        logging.getLogger("plantsync.sincronizacao").warning(
+            "Não foi possível atualizar as ocorrências empresa_id=%s.", empresa_id)
+        return False
 
 
 def ocorrencia(sessao, lote, chave, tipo, inicio, detalhe, fonte_id=None, fim=None, responsavel_id=None):
@@ -379,7 +485,8 @@ def ocorrencia(sessao, lote, chave, tipo, inicio, detalhe, fonte_id=None, fim=No
 
 
 def gerar_ocorrencias(sessao, empresa_id, lote_id=None):
-    consulta = select(LoteOperacional).where(LoteOperacional.empresa_id == empresa_id, LoteOperacional.fase < 3)
+    consulta = select(LoteOperacional).where(LoteOperacional.empresa_id == empresa_id, LoteOperacional.fase < 3,
+                                           filtro_ativos(LoteOperacional, "lote"))
     if lote_id:
         consulta = consulta.where(LoteOperacional.id == lote_id)
     agora = agora_utc()
@@ -438,14 +545,31 @@ def alerta_visivel(registro, comp):
     )
 
 
-def resumo_publico(sessao, codigo):
-    lote = sessao.scalar(select(LoteOperacional).where(LoteOperacional.codigo_publico == codigo))
-    if lote is None:
+def resumo_conservacao(sessao, lote):
+    if arquivo(sessao, "lote", lote.id):
         erro(404, "Código público indisponível.")
     selo = {"elegivel": False, "motivo": "Critérios de avaliação do selo em validação."}
+    registro = sessao.execute(consulta_leituras(lote).order_by(
+        LeituraFonte.data_hora.desc(), LeituraFonte.entry_id.desc()).limit(1)).first()
+    ultima = registro[0] if registro is not None else None
+    diagnostico = monitoramento_lote(sessao, lote, registro)
+    publico = {campo: diagnostico[campo] for campo in ("state", "message", "ageSeconds")}
     return {"id": lote.codigo, "fruit": lote.fruta_nome, "producer": lote.produtor, "origin": lote.origem,
+            "temperature": ultima.temperatura_c if ultima else None,
+            "humidity": ultima.umidade_pct if ultima else None, "latestAt": utc(ultima.data_hora) if ultima else None,
+            "range": [lote.temp_min_c, lote.temp_max_c], "phase": lote.fase, "monitoring": publico,
             "seal": selo, "fruta": lote.fruta_nome, "produtor": lote.produtor, "origem": lote.origem,
             "selo": selo, "selo_faixa_segura": False}
+
+
+def resumo_publico(sessao, codigo, offset=0, limit=500, route_offset=0, route_limit=500):
+    lote = sessao.scalar(select(LoteOperacional).where(LoteOperacional.codigo_publico == codigo))
+    if lote is None or arquivo(sessao, "lote", lote.id):
+        erro(404, "Código público indisponível.")
+    dados = leituras_lote(sessao, lote, offset=offset, limit=limit)
+    return documento_publico({**resumo_conservacao(sessao, lote), 'analysis': dados['analysis'],
+        'readings': dados['items'], 'readingCount': dados['total'], 'readingOffset': offset, 'readingLimit': limit,
+        'route': rota_publica(sessao, lote, route_offset, route_limit)})
 
 
 def laudo(sessao, lote, comp=None):
@@ -453,7 +577,7 @@ def laudo(sessao, lote, comp=None):
         erro(403, "A concessão não inclui acesso ao laudo.")
     dados = leituras_lote(sessao, lote, comp, limit=1000)
     historico = eventos_lote(sessao, lote, comp, limit=500)
-    return {**resumo_publico(sessao, lote.codigo_publico), "range": [lote.temp_min_c, lote.temp_max_c],
+    return {**resumo_conservacao(sessao, lote), "range": [lote.temp_min_c, lote.temp_max_c],
             "analysis": dados["analysis"], "readings": dados["items"], "readingCount": dados["total"],
             "events": historico["items"], "eventCount": historico["total"], "version": lote.versao,
             "analise": dados["analysis"], "leituras": dados["items"],

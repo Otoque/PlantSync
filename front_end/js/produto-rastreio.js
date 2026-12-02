@@ -15,6 +15,7 @@ function signedInWith(track) {
 function localStop() {
   if (watch != null) navigator.geolocation.clearWatch(watch);
   watch = undefined;
+  if (activeTracking) activeTracking.pendingPosition = undefined;
 }
 
 export function dropTracking() {
@@ -60,7 +61,21 @@ export function startTracking(trip) {
     if (trackedSession !== session) return;
     const track = activeTracking = {id:trip.id,companyId:session.companyId,token:session.token,startedAt:Date.parse(updated.tracking?.startedAt),status:'Aguardando localização do celular.'};
     change();
-    watch = navigator.geolocation.watchPosition(position=>sendPosition(track,position), error=>trackingError(track,error), {enableHighAccuracy:true,maximumAge:0,timeout:15000});
+    try {
+      watch = navigator.geolocation.watchPosition(position=>sendPosition(track,position), error=>trackingError(track,error), {enableHighAccuracy:true,maximumAge:0,timeout:15000});
+    } catch {
+      localStop();
+      try {
+        await post(`${tripPath(track.id)}/rastreio/encerrar`,{reason:'Não foi possível iniciar a localização no navegador.'});
+        if (activeTracking === track) dropTracking();
+      } catch {
+        if (activeTracking === track) {
+          track.status = 'Coleta não iniciada. Encerre a fonte para tentar novamente.';
+          change();
+        }
+      }
+      throw new Error('Não foi possível iniciar a localização. Confira a permissão de GPS do navegador.');
+    }
   })().finally(() => { starting = undefined; });
   return starting;
 }
@@ -83,19 +98,50 @@ function sendPosition(track, position) {
   if (position.timestamp <= (track.lastMeasured || 0)) return;
   if (track.lastSent && position.timestamp - track.lastSent < minimumInterval) return;
   track.lastMeasured = position.timestamp;
+  const {latitude,longitude,accuracy} = position.coords;
+  track.pendingPosition = {timestamp:position.timestamp,payload:{
+    entryId:globalThis.crypto.randomUUID(),latitude,longitude,accuracy,
+    measuredAt:new Date(position.timestamp).toISOString(),source:'celular',
+  }};
+  retryPosition();
+}
+
+export function retryPosition() {
+  const track = activeTracking;
+  if (!track || !signedInWith(track) || closing || !track.pendingPosition) return;
+  if (track.sending) return track.sending;
+  const pending = track.pendingPosition;
+  if (navigator.onLine === false) {
+    track.status = 'Sem conexão. Última posição aguardando envio.';
+    change();
+    return;
+  }
   track.status = 'Enviando posição do celular…';
   change();
-  const {latitude,longitude,accuracy} = position.coords;
-  const entryId = globalThis.crypto.randomUUID();
-  track.sending = post(`${tripPath(track.id)}/posicoes`,{entryId,latitude,longitude,accuracy,measuredAt:new Date(position.timestamp).toISOString(),source:'celular'})
+  const controller = new AbortController();
+  const timeout = setTimeout(()=>controller.abort(),15000);
+  track.sending = post(`${tripPath(track.id)}/posicoes`,pending.payload,{signal:controller.signal})
     .then(() => {
-      track.lastSent = position.timestamp;
+      if (activeTracking !== track || !signedInWith(track)) return;
+      track.lastSent = pending.timestamp;
+      if (track.pendingPosition === pending) track.pendingPosition = undefined;
       track.status = document.hidden ? 'Coleta em segundo plano pode ser suspensa.' : 'Rastreio ativo.';
       window.dispatchEvent(new CustomEvent('plantsync:posicao-enviada',{detail:track.id}));
     })
-    .catch(error => { track.status = error.message; })
-    .finally(() => { track.sending = undefined; change(); });
+    .catch(error => {
+      if (activeTracking !== track || !signedInWith(track)) return;
+      const message = error.name === 'AbortError' ? 'O envio demorou mais que o esperado.' : error.message;
+      track.status = `${message} Última posição aguardando envio.`;
+    })
+    .finally(() => {
+      clearTimeout(timeout);
+      track.sending = undefined;
+      if (activeTracking === track) change();
+    });
+  return track.sending;
 }
+
+window.addEventListener('online',()=>retryPosition());
 
 function trackingError(track,error) {
   if (activeTracking !== track || closing) return;

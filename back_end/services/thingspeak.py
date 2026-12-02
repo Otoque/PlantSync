@@ -79,7 +79,11 @@ def buscar_pagina(canal, parametros):
         raise ErroThingSpeak(MENSAGEM_DE_ERRO) from erro
 
 
-def buscar_leituras(canal, desde=None, chave_leitura=None):
+class SincronizacaoCancelada(Exception):
+    """Pedido de parada recebido entre consultas externas."""
+
+
+def buscar_leituras(canal, desde=None, chave_leitura=None, *, cancelado=None):
     """
     Busca as leituras do canal a partir de 'desde' (ou todas, se for None).
 
@@ -97,7 +101,11 @@ def buscar_leituras(canal, desde=None, chave_leitura=None):
     leituras = []
     # Limite de consultas para nao ficar em laco se o servico ignorar o "end".
     for _ in range(MAXIMO_DE_CONSULTAS):
+        if cancelado and cancelado():
+            raise SincronizacaoCancelada()
         pagina = buscar_pagina(canal, parametros)
+        if cancelado and cancelado():
+            raise SincronizacaoCancelada()
         leituras.extend(pagina)
         if len(pagina) < LIMITE_POR_CONSULTA:
             return leituras

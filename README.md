@@ -12,6 +12,8 @@ O painel principal utiliza a API `/api/v1`, com contas individuais, empresas, pe
 
 Se você já possui um banco com lotes e leituras, faça o ensaio de migração antes de retomar a operação. O [guia de migração e operação](docs/OPERACAO-POR-EMPRESA.md) explica a cópia, a conversão, a verificação e a recuperação. O [contrato da API por empresa](docs/API-OPERACAO.md) contém os caminhos para integrações.
 
+Para corrigir ou arquivar cadastros, consultar registros retirados e entender a associação das leituras, consulte [Cadastros e monitoramento](docs/CADASTROS-E-MONITORAMENTO.md).
+
 ## 1. Baixe o projeto
 
 Instale o [Git](https://git-scm.com/downloads) e o [Python 3.14](https://www.python.org/downloads/). Para gravar uma placa, instale também a [Arduino IDE](https://www.arduino.cc/en/software/).
@@ -236,12 +238,14 @@ Para quem vai programar outra placa, o envio pode ser um `POST` para `https://ap
 2. Em **Lotes → Novo lote**, informe fruta, cliente, destino, quantidade e o ambiente de preparação. Confira a faixa aplicada. O cadastro registra o início da preparação e passa a considerar as leituras durante a permanência no ambiente.
 3. Aguarde uma entrada do sensor posterior ao início da preparação. Confira o horário e o Field 1 no ThingSpeak. Use **Sincronizar leituras** e abra o lote para conferir temperatura, gráfico, extremos e origem. Sem leitura válida, a tela informa a ausência de dados.
 4. Cadastre a viagem, as paradas e o compartimento do veículo. Associe o sensor correspondente ao compartimento e registre o carregamento. Depois confirme o despacho. A espera dentro do veículo fica separada da preparação e do transporte.
-5. Em **Etiquetas QR**, selecione o lote, confira e imprima. O QR abre o resumo público. O laudo detalhado exige acesso autorizado ou link secreto válido. Os critérios finais do selo estão pendentes; a classificação verde isolada não libera a carga.
+5. Em **Etiquetas QR**, selecione o lote, confira e imprima. O mesmo QR abre conservação, gráfico, medições e estado do selo sem login. A rota só aparece após a conclusão da viagem e mostra apenas o trecho daquele lote; reabrir uma fase volta a ocultá-la nas novas consultas. Dados de clientes, responsáveis e registros internos continuam restritos. Os critérios finais do selo estão pendentes; a classificação verde isolada não libera a carga.
 6. Registre o recebimento do lote, consulte o histórico e emita o laudo. As mudanças de fase registram autor, responsabilidade e horários. Compartilhe documentos apenas com os destinatários pretendidos.
 
 Links com `127.0.0.1` abrem no computador que serve o painel. Para escanear pelo celular na mesma rede Wi-Fi, siga o [passo a passo de QR na rede local](front_end/README.md#abrir-o-qr-no-celular-na-mesma-rede).
 
 O mapa usa ruas do OpenStreetMap e posições registradas na viagem pelo celular ou por integração autorizada. Temperatura no ThingSpeak não fornece GPS automaticamente. Sem posição, a tela informa a ausência de localização. Para iniciar rastreio no celular, use HTTPS e permita a localização; confira as limitações em [Operação por empresa](docs/OPERACAO-POR-EMPRESA.md#localização-no-celular).
+
+Para testar GPS na rede local, siga [Rastreio no celular e HTTPS local](docs/RASTREIO-NO-CELULAR.md). O guia inclui geração do certificado, confiança no aparelho, início da API e do painel juntos, recuperação de envios e verificação do percurso.
 
 ### Acompanhar duas cargas simultâneas
 

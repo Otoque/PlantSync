@@ -7,6 +7,7 @@ from app import app
 
 ROTAS_PUBLICAS = {
     ("POST", "/api/v1/login"),
+    ("POST", "/api/v1/2fa/verify-login"),
     ("POST", "/api/v1/convites/aceitar"),
     ("GET", "/api/v1/publico/{codigo}"),
     ("GET", "/api/v1/laudos/{token}"),
@@ -28,6 +29,14 @@ def test_superficie_operacional_nega_acesso_anonimo(cliente_sem_login):
             verificadas.add(rota)
     assert ("GET", "/api/v1/contexto") in verificadas
     assert ("GET", "/api/v1/perfil") in verificadas
+
+
+def test_segundo_fator_nao_concede_sessao_sem_desafio_valido(cliente_sem_login):
+    resposta = cliente_sem_login.post("/api/v1/2fa/verify-login", json={
+        "mfa_token": "psm_desafio_inexistente", "otp_code": "123456",
+    })
+    assert resposta.status_code == 401
+    assert "token" not in resposta.json()
 
 
 def test_token_legado_nao_abre_api_por_empresa(cliente):

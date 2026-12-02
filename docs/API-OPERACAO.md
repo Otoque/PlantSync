@@ -4,6 +4,8 @@ Prefixo `/api/v1`. A documentação interativa fica em `/docs` e o esquema em `/
 
 O desenho de dados, as chaves e as fronteiras de autorização estão em [Modelo operacional](MODELO-OPERACIONAL.md).
 
+Edição, arquivamento, auditoria e diagnóstico de medição estão no [guia de cadastros e monitoramento](CADASTROS-E-MONITORAMENTO.md). A consulta pública inclui conservação, gráfico e leituras; a rota só é divulgada após a conclusão da viagem. Cliente, destino comercial e registros internos continuam restritos.
+
 ## Autenticação e contexto
 
 `POST /api/v1/login` recebe usuário ou e-mail e senha. A resposta contém token de sessão, validade, usuário e organizações permitidas. Envie a sessão no cabeçalho `Authorization: Bearer <TOKEN>` e escolha a organização com `X-Empresa-ID: <ID>`. A escolha é validada pelo vínculo no servidor. Uma conta com uma única organização pode usar esse contexto como padrão.
@@ -94,6 +96,8 @@ O código pode ser informado no padrão aceito pelo esquema ou gerado pelo servi
 
 Nas alterações, envie a versão obtida na consulta. Um conflito devolve `409`, permitindo atualizar e revisar antes de repetir. Horários informados devem ter fuso, por exemplo `2026-11-23T17:32:00Z`. Retornos e validações exigem justificativa em `reason`.
 
+O retorno para carregamento ou trânsito também devolve `409` se a viagem ou o ambiente de destino está arquivado. A recusa preserva a fase, as versões e o histórico do lote.
+
 ```json
 {
   "version": 1,
@@ -150,9 +154,28 @@ A posição registra medição e recebimento separadamente. Dados repetidos mant
 
 `GET /lotes/{codigo}/laudo/revisoes` lista as emissões e `GET /lotes/{codigo}/laudo/revisoes/{revisao_id}` consulta o retrato emitido. O retrato inclui até 1.000 leituras e 500 eventos, com contagens totais; use as consultas paginadas autenticadas para obter o restante. Desative o registro das URLs de acesso no servidor e no proxy, pois o caminho do laudo contém seu segredo: no Uvicorn, use `--no-access-log`.
 
-`GET /publico/{codigo}` fornece o resumo público. O QR usa esse código como vínculo e não concede ações operacionais. O selo continua em avaliação até que os critérios de conservação e cobertura sejam aprovados.
+`GET /publico/{codigo}` fornece a conservação pública completa pelo mesmo QR, sem login: identificação pública, última medição, faixa, análise, leituras e selo. O código não concede ações operacionais. O selo continua em avaliação até que seus critérios sejam aprovados.
 
-## Respostas e erros
+A consulta aceita `offset` e `limit` para leituras, `route_offset` e `route_limit` para posições. Cada página admite de 1 a 500 itens; deslocamentos de 0 a 2147483647. A resposta informa `readingCount`, `readingOffset`, `readingLimit` e `route.total/offset/limit`. A análise considera o histórico completo; seus detalhes em listas têm recorte identificado de até 500 itens por tipo e contagens em `detailCounts`. Uma página de gráfico não representa todo o histórico.
+
+`route.available` somente é verdadeiro quando todas as viagens dos trechos de trânsito do lote estão concluídas: participantes atuais e históricos não vazios, todos recebidos, com horários de recebimento já alcançados. Arquivar ou retirar um participante não substitui recebimento. A consulta retorna apenas posições dentro dos períodos de trânsito do lote, com fim exclusivo, e marca quebras entre períodos, fontes e lacunas. Não publica plano de rota, posição atual durante transporte, viagem/veículo, nomes de responsáveis, identificadores internos ou percurso de outros períodos. Se uma fase for reaberta, a rota fica indisponível nas novas consultas. Respostas não podem ser armazenadas em cache.
+
+Leituras públicas contêm somente horário, temperatura, umidade, luminosidade, fase e quebra do gráfico. A análise exclui responsáveis e informações internas também nos campos aninhados. O laudo autenticado e as revisões por link secreto mantêm seus controles e contratos próprios.
+
+Arquivos de trajeto em `/mapas/publicos/` não são mais uma fonte de publicação. A aplicação e o proxy local bloqueiam esse caminho. Se um servidor como Nginx entregar os arquivos estáticos diretamente, configure nele o mesmo bloqueio; somente a consulta pública da API pode decidir quais posições divulgar. A configuração de produção não é alterada por esta entrega local.
+
+## Painel de operação e frota (V6)
+
+As duas consultas abaixo exigem sessão ou credencial de integração com permissão de consulta, empresa selecionada e escopo vigente. Retornam `Cache-Control: no-store`; cada página revalida as permissões.
+
+- `GET /api/v1/painel/resumo`: retorna `generatedAt`, `period` (fuso do perfil e limites UTC do dia), `phases` (`preparacao`, `despacho`, `transito`, `recebido`), `activeTotal`, `cycleTotal` e `exceptions` (`temperature`, `dispatchPending`, `distinctLots`). Os três primeiros grupos incluem todos os lotes ativos visíveis; recebidos inclui somente o dia do perfil, com início inclusivo e fim exclusivo. O total do ciclo soma os quatro grupos.
+- `GET /api/v1/painel/viagens?limit=100`: retorna `items`, `total`, `limit`, `asOf`, `nextCursor`. Cada item representa uma viagem autorizada com pelo menos um lote em trânsito: `id`, `vehicle`, `origin`, `destination`, `lotCount`, `latestPosition`. A posição contém apenas latitude, longitude, precisão e horário autorizados; pode ser `null`. Veículo e origem não são divulgados para acesso compartilhado.
+
+Na frota, `limit` aceita 1 a 200. Para continuar, envie `cursor=...` com o `nextCursor` recebido, até ele ser `null`. O cursor conserva o corte `asOf` e a ordem por identificador interno; expira em 15 minutos. Cursor inválido ou expirado responde 422: reinicie pela primeira página. Ele não concede acesso nem congela permissões ou a fase dos lotes. Uma alteração operacional durante a consulta pode alterar o total; a interface identifica cobertura parcial e refaz a consulta na atualização seguinte. O histórico de posições não vem no resumo: consulte a rota de posições da viagem selecionada.
+
+`GET /api/v1/lotes` também aceita `recebido_desde` e `recebido_ate` juntos (horários com fuso, somente com `fase=3`), `desvio_atual`, `despacho_pendente` e `atencao` (booleanos). Filtros são aplicados antes de `offset`/`limit`. O desvio compara a última leitura autorizada com a faixa do lote, sem substituir a análise histórica. As exceções abrangem todos os lotes visíveis não arquivados, inclusive recebidos em dias anteriores. Os totais contam lotes; uma leitura de compartimento pode atender vários lotes.
+
+## Tratamento de respostas e erros
 
 Consultas paginadas com metadados retornam `items`, `total`, `offset` e `limit`. Listas simples usam arrays conforme o esquema interativo. Leituras incluem `analysis` e a indicação de quebra da série quando aplicável.
 

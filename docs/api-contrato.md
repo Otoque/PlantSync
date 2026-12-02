@@ -2,6 +2,8 @@
 
 Este documento preserva o contrato anterior para referência de compatibilidade. O painel atual utiliza [API da operação por empresa](API-OPERACAO.md). Ao inicializar a operação v1, login e rotas internas antigas respondem `410`; não use as regras antigas de selo para liberar cargas. Consulte também [Modelo de dados e segurança](MODELO-OPERACIONAL.md).
 
+Na operação v1, o QR público já inclui conservação, gráfico e leituras sem login, com rota somente após conclusão da viagem. As restrições de curva pública descritas neste contrato legado não se aplicam à consulta v1; consulte o contrato atual acima.
+
 Versão 0.9 (rascunho). Este documento descreve o que o backend entrega ao
 painel web. Qualquer mudança aqui precisa ser combinada com a frente do frontend.
 

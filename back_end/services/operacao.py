@@ -77,6 +77,8 @@ def ambiente_da_empresa(sessao, ctx, ambiente_id, tipo=None):
             resource_id=ambiente_id,
         )
         erro(404, "Ambiente indisponível.")
+    from services.cadastros import exigir_ativo
+    exigir_ativo(sessao, "ambiente", ambiente.id)
     if tipo and ambiente.tipo != tipo:
         erro(422, "O tipo de ambiente é incompatível com esta etapa.")
     return ambiente
@@ -112,6 +114,8 @@ def novo_lote(sessao, ctx, dados):
     exigir(ctx, "operar")
     codigo = dados.get("id") or f"PS-{token_hex(4).upper()}"
     exigir_escopo(ctx, "lote", codigo)
+    if sessao.scalar(select(LoteOperacional.id).where(LoteOperacional.codigo == codigo)):
+        erro(409, "O código de lote já foi utilizado; gere outro.")
     fruta = fruta_disponivel(sessao, ctx.empresa.id, dados["fruitId"])
     ambiente = ambiente_da_empresa(sessao, ctx, dados["environmentId"], "camara")
     configuracao = obter_fluxo(sessao, ctx.empresa.id)
@@ -135,6 +139,8 @@ def novo_lote(sessao, ctx, dados):
     )
     sessao.add(lote)
     sessao.flush()
+    from services.cadastros import auditar, retrato
+    auditar(sessao, ctx, "lote", lote, "criar", motivo or "Cadastro inicial", {}, retrato(lote))
     nova_permanencia(sessao, lote, data)
     registrar_evento(sessao, ctx, lote, "Preparação iniciada", data, motivo=motivo, dados={
         "ambiente": ambiente.nome, "faixa": faixa, "fluxoVersao": lote.fluxo_versao,
@@ -143,6 +149,10 @@ def novo_lote(sessao, ctx, dados):
 
 
 def editar_lote(sessao, ctx, lote, dados):
+    from services.cadastros import exigir_ativo, validar_edicao, retrato, auditar
+    exigir_ativo(sessao, "lote", lote.id)
+    validar_edicao(lote, dados)
+    antes = retrato(lote)
     dono(ctx, lote)
     exigir_acao_fluxo(obter_fluxo(sessao, lote.empresa_id, lote.fluxo_versao), ctx.papel, "editar")
     conferir_versao(lote, dados.pop("version", None))
@@ -167,10 +177,14 @@ def editar_lote(sessao, ctx, lote, dados):
         lote.versao += 1
         registrar_evento(sessao, ctx, lote, "Dados do lote atualizados", agora_utc(), lote.fase,
                          dados.get("reason"), alteracoes)
+    if alteracoes:
+        auditar(sessao, ctx, "lote", lote, "editar", dados["reason"], antes, retrato(lote))
     return lote
 
 
 def preparar(sessao, ctx, lote, dados):
+    from services.cadastros import exigir_ativo
+    exigir_ativo(sessao, "lote", lote.id)
     dono(ctx, lote)
     exigir_acao_fluxo(obter_fluxo(sessao, lote.empresa_id, lote.fluxo_versao), ctx.papel, "preparar")
     conferir_versao(lote, dados.get("version"))
@@ -223,6 +237,8 @@ def carregar_em_viagem(sessao, ctx, lote, dados, data):
     ))
     if viagem is None:
         erro(404, "Viagem indisponível.")
+    from services.cadastros import exigir_ativo
+    exigir_ativo(sessao, "viagem", viagem.id)
     if data < viagem.criado_em:
         erro(409, "O carregamento não pode anteceder o início da viagem.")
     if sessao.scalar(select(LoteOperacional.id).where(
@@ -244,6 +260,8 @@ def carregar_em_viagem(sessao, ctx, lote, dados, data):
 
 
 def mover(sessao, ctx, lote, acao, dados, automatica=False, atualizar_viagem=True):
+    from services.cadastros import exigir_ativo
+    exigir_ativo(sessao, "lote", lote.id)
     conferir_versao(lote, dados.get("version"))
     fluxo = obter_fluxo(sessao, lote.empresa_id, lote.fluxo_versao)
     exigir_acao_fluxo(fluxo, "automacao" if automatica else ctx.papel, acao)
@@ -287,6 +305,8 @@ def mover(sessao, ctx, lote, acao, dados, automatica=False, atualizar_viagem=Tru
 
 
 def retornar(sessao, ctx, lote, dados):
+    from services.cadastros import exigir_ativo
+    exigir_ativo(sessao, "lote", lote.id)
     dono(ctx, lote)
     configuracao = obter_fluxo(sessao, lote.empresa_id, lote.fluxo_versao)
     exigir_acao_fluxo(configuracao, ctx.papel, "retornar")
@@ -297,10 +317,16 @@ def retornar(sessao, ctx, lote, dados):
         erro(422, "Informe a justificativa do retorno.")
     anterior = lote.fase
     data = efetivo(dados.get("effectiveAt"))
-    encerrar_permanencia(sessao, lote, data)
     permanencia_anterior = sessao.scalar(select(Permanencia).where(
         Permanencia.lote_id == lote.id, Permanencia.fase == anterior - 1,
     ).order_by(Permanencia.id.desc()).limit(1))
+    if anterior > 1:
+        if lote.viagem_id:
+            exigir_ativo(sessao, "viagem", lote.viagem_id)
+        ambiente_id = permanencia_anterior.ambiente_id if permanencia_anterior else lote.ambiente_id
+        if ambiente_id:
+            exigir_ativo(sessao, "ambiente", ambiente_id)
+    encerrar_permanencia(sessao, lote, data)
     responsavel = dados.get("responsibleCompanyId") or (
         permanencia_anterior.responsavel_empresa_id if permanencia_anterior else lote.empresa_id
     )
@@ -331,6 +357,8 @@ def retornar(sessao, ctx, lote, dados):
 
 
 def validar_despacho(sessao, ctx, lote, dados):
+    from services.cadastros import exigir_ativo
+    exigir_ativo(sessao, "lote", lote.id)
     conferir_versao(lote, dados.get("version"))
     configuracao = obter_fluxo(sessao, lote.empresa_id, lote.fluxo_versao)
     exigir_acao_fluxo(configuracao, ctx.papel, "validar-despacho")
@@ -361,6 +389,8 @@ def validar_despacho(sessao, ctx, lote, dados):
 
 
 def confirmar_transferencia(sessao, ctx, lote, dados):
+    from services.cadastros import exigir_ativo
+    exigir_ativo(sessao, "lote", lote.id)
     conferir_versao(lote, dados.get("version"))
     exigir_acao_fluxo(obter_fluxo(sessao, lote.empresa_id, lote.fluxo_versao), ctx.papel, "confirmar-transferencia")
     if lote.transferencia_pendente_id != ctx.empresa.id:
@@ -378,6 +408,9 @@ def confirmar_transferencia(sessao, ctx, lote, dados):
 
 
 def acoes_lote(sessao, ctx, lote, comp):
+    from services.cadastros import arquivo
+    if arquivo(sessao, "lote", lote.id):
+        return []
     globais = ctx.permissoes
     direitos = set(comp.direitos) if comp else {"operar", "receber", "rota", "laudo", "etiquetas"}
     permissoes = {"consultar"}

@@ -10,6 +10,8 @@ secrets.h
 !.env.example
 *.key
 *.pem
+# Certificados e materiais de HTTPS de desenvolvimento
+/.coordenacao/tls-local/
 
 # Ambiente Python
 __pycache__/

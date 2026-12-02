@@ -173,7 +173,10 @@ def test_rastreio_escopo_janela_de_entrega_e_laudo(operacao):
     assert obter(operacao, "viagens/V-1/posicoes", empresa=2)["total"] == 1
     obter(operacao, "lotes/1", integracao=True, codigo=403)
     publico = obter(operacao, f"publico/{lote['publicCode']}")
-    assert not {"temperature", "readings", "destination", "token", "trip"} & publico.keys()
+    assert {"temperature", "humidity", "latestAt", "monitoring"} <= publico.keys()
+    assert "readings" in publico and "analysis" in publico
+    assert not {"destination", "client", "token", "trip", "latitude", "longitude",
+                "sensor", "environment", "sourceLatestAt"} & publico.keys()
     link = post(operacao, "lotes/1/laudo", {}, codigo=201)
     assert "analysis" in obter(operacao, f"laudos/{link['token']}")
     assert operacao.delete("lotes/1/laudo", headers=headers()).status_code == 204
@@ -183,7 +186,7 @@ def test_rastreio_escopo_janela_de_entrega_e_laudo(operacao):
 def test_repetir_comando_apos_reduzir_permissoes_nao_revela_resposta_antiga(operacao, banco):
     criar_cenario(operacao)
     acesso_gestor = {"Authorization": "Bearer pss_teste4", "X-Empresa-ID": "1", "Idempotency-Key": "editar-destino"}
-    dados = {"destination": "Destino restrito"}
+    dados = {"destination": "Destino restrito", "version": 1, "reason": "Correção de destino"}
     primeira = operacao.patch("lotes/1", json=dados, headers=acesso_gestor)
     assert primeira.status_code == 200 and primeira.json()["destination"] == "Destino restrito"
     with banco() as sessao:
@@ -192,6 +195,7 @@ def test_repetir_comando_apos_reduzir_permissoes_nao_revela_resposta_antiga(oper
     repeticao = operacao.patch("lotes/1", json=dados, headers=acesso_gestor)
     assert repeticao.status_code == 409 and "Destino restrito" not in repeticao.text
     acesso_gestor["Idempotency-Key"] = "editar-destino-novo"
+    dados["version"] = primeira.json()["version"]
     nova = operacao.patch("lotes/1", json=dados, headers=acesso_gestor)
     assert nova.status_code == 200 and "destination" not in nova.json()
 

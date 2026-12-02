@@ -21,10 +21,11 @@ export function setSession(value) {
 }
 
 export class ApiError extends Error {
-  constructor(status, message, data) {
+  constructor(status, message, data, retryAfter=0) {
     super(message);
     this.status = status;
     this.data = data;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -68,7 +69,9 @@ export async function api(path, {method = 'GET', body, anonymous = false, signal
       setSession(null);
       dispatchEvent(new CustomEvent('plantsync:sessao-expirada'));
     }
-    throw new ApiError(response.status, errorMessage(response, data), data);
+    const retry = response.headers.get('Retry-After');
+    const retryAfter = retry && Number.isFinite(Number(retry)) ? Math.max(0,Number(retry)) : Math.max(0,(Date.parse(retry)-Date.now())/1000) || 0;
+    throw new ApiError(response.status, errorMessage(response, data), data, retryAfter);
   }
   return data;
 }

@@ -8,6 +8,10 @@ import re
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
+from urllib.parse import parse_qs, urlencode
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "back_end"))
+from services.conservacao_publica import documento_publico
 
 FRONT = Path(__file__).resolve().parent.parent / "front_end"
 API = "http://127.0.0.1:8000"
@@ -18,6 +22,7 @@ ARQUIVOS = {
     "/js/produto-api.js": ("js/produto-api.js", "text/javascript; charset=utf-8"),
     "/js/produto-texto.js": ("js/produto-texto.js", "text/javascript; charset=utf-8"),
     "/js/produto-monitor.js": ("js/produto-monitor.js", "text/javascript; charset=utf-8"),
+    "/js/publico-paginacao.js": ("js/publico-paginacao.js", "text/javascript; charset=utf-8"),
     "/vendor/chart.umd.js": ("vendor/chart.umd.js", "text/javascript; charset=utf-8"),
     "/publico.html": ("publico.html", "text/html; charset=utf-8"),
     "/css/externas.css": ("css/externas.css", "text/css; charset=utf-8"),
@@ -29,10 +34,8 @@ ARQUIVOS = {
     "/mapas/nordeste.geojson": ("mapas/nordeste.geojson", "application/geo+json"),
 }
 CODIGO = re.compile(r"/api/(?:publico/[A-Za-z0-9_-]{8}|v1/(?:publico|laudos)/[A-Za-z0-9_-]{8,128})")
-TRAJETO = re.compile(r"/mapas/publicos/[A-Za-z0-9_-]{8}\.json")
-POLITICA = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'"
+POLITICA = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'"
 REDES_PRIVADAS = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
-ARQUIVOS_DE_TRAJETO = FRONT / "mapas" / "publicos"
 CAMPOS_PUBLICOS = ("fruta", "produtor", "origem", "selo_faixa_segura")
 
 
@@ -70,25 +73,36 @@ class PaginaPublica(BaseHTTPRequestHandler):
         if caminho in ARQUIVOS:
             arquivo, tipo = ARQUIVOS[caminho]
             self.responder(200, tipo, (FRONT / arquivo).read_bytes())
-        elif TRAJETO.fullmatch(caminho):
-            arquivo = (FRONT / caminho.lstrip("/")).resolve()
-            if arquivo.parent == ARQUIVOS_DE_TRAJETO and arquivo.is_file():
-                self.responder(200, "application/json; charset=utf-8", arquivo.read_bytes())
-            else:
-                self.responder(404, "text/plain", b"Trajeto nao encontrado.")
         elif CODIGO.fullmatch(caminho):
+            consulta = ''
+            if caminho.startswith('/api/v1/publico/') and '?' in self.path:
+                try:
+                    parametros = parse_qs(self.path.partition('?')[2], strict_parsing=True)
+                    limites = {'offset': (0, 2147483647), 'limit': (1, 500),
+                               'route_offset': (0, 2147483647), 'route_limit': (1, 500)}
+                    for nome, valores in parametros.items():
+                        if nome not in limites or len(valores) != 1 or not valores[0].isascii() or not valores[0].isdecimal():
+                            raise ValueError('Consulta inválida')
+                        minimo, maximo = limites[nome]
+                        if not minimo <= int(valores[0]) <= maximo:
+                            raise ValueError('Consulta inválida')
+                    consulta = '?' + urlencode({nome: valores[0] for nome, valores in parametros.items()})
+                except ValueError:
+                    self.responder(422, 'application/json', b'{"erro":"Consulta invalida."}')
+                    return
             try:
-                with cliente.open(API + caminho, timeout=5) as resposta:
+                with cliente.open(API + caminho + consulta, timeout=5) as resposta:
                     corpo = resposta.read(2_097_153)
                 if len(corpo) > 2_097_152:
                     self.responder(502, "application/json", b'{"erro":"Resposta indisponivel."}')
                     return
                 registro = json.loads(corpo)
+                if not isinstance(registro, dict):
+                    raise ValueError('Documento indisponível')
                 if caminho.startswith("/api/v1/laudos/"):
                     publico = registro
                 elif caminho.startswith("/api/v1/publico/"):
-                    campos = ("id", "fruit", "producer", "origin", "seal")
-                    publico = {campo: registro[campo] for campo in campos}
+                    publico = documento_publico(registro)
                 else:
                     publico = {campo: registro[campo] for campo in CAMPOS_PUBLICOS}
                 self.responder(200, "application/json; charset=utf-8", json.dumps(publico).encode())

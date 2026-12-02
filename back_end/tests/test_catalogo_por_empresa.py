@@ -36,7 +36,7 @@ def test_especializar_faixa_nao_altera_outra_empresa_ou_lote(catalogos, banco):
     antes = cliente.get("/api/v1/frutas", headers=headers(1)).json()
     uva = next(fruta for fruta in antes if fruta["id"] == "uva")
     alterada = cliente.patch("/api/v1/frutas/uva", headers=headers(1), json={
-        "version": uva["version"], "temp_max_c": 3,
+        "reason": "Correção de referência", "version": uva["version"], "temp_max_c": 3,
     })
     assert alterada.status_code == 200
     outra = cliente.get("/api/v1/frutas", headers=headers(2)).json()
@@ -51,7 +51,7 @@ def test_especializar_faixa_nao_altera_outra_empresa_ou_lote(catalogos, banco):
     assert lote.status_code == 201
     assert lote.json()["range"] == [0, 3]
     segunda = cliente.patch("/api/v1/frutas/uva", headers=headers(1), json={
-        "version": alterada.json()["version"], "temp_max_c": 4,
+        "reason": "Correção de referência", "version": alterada.json()["version"], "temp_max_c": 4,
     })
     assert segunda.status_code == 200
     assert cliente.get("/api/v1/lotes/" + lote.json()["id"], headers=headers(1)).json()["range"] == [0, 3]
@@ -67,7 +67,7 @@ def test_fruta_propria_nao_fica_disponivel_em_outra_empresa(catalogos):
     fruta_id = resposta.json()["id"]
     assert fruta_id not in [fruta["id"] for fruta in cliente.get("/api/v1/frutas", headers=headers(2)).json()]
     assert cliente.patch("/api/v1/frutas/" + fruta_id, headers=headers(2), json={
-        "version": 1, "nome": "Outro nome",
+        "reason": "Correção de referência", "version": 1, "nome": "Outro nome",
     }).status_code == 404
     ambiente = cliente.post("/api/v1/ambientes", headers=headers(2), json={"name": "Outra câmara", "type": "camara"}).json()
     tentativa = cliente.post("/api/v1/lotes", headers=headers(2), json={
@@ -79,10 +79,10 @@ def test_fruta_propria_nao_fica_disponivel_em_outra_empresa(catalogos):
 def test_catalogo_recusa_faixa_invertida_e_versao_antiga(catalogos):
     cliente = catalogos
     invertida = cliente.patch("/api/v1/frutas/uva", headers=headers(1), json={
-        "version": 0, "temp_min_c": 5, "temp_max_c": 2,
+        "reason": "Correção de referência", "version": 0, "temp_min_c": 5, "temp_max_c": 2,
     })
     assert invertida.status_code == 400
-    primeira = cliente.patch("/api/v1/frutas/uva", headers=headers(1), json={"version": 0, "temp_max_c": 3})
+    primeira = cliente.patch("/api/v1/frutas/uva", headers=headers(1), json={"reason": "Correção de referência", "version": 0, "temp_max_c": 3})
     assert primeira.status_code == 200
-    repetida = cliente.patch("/api/v1/frutas/uva", headers=headers(1), json={"version": 0, "temp_max_c": 4})
+    repetida = cliente.patch("/api/v1/frutas/uva", headers=headers(1), json={"reason": "Correção de referência", "version": 0, "temp_max_c": 4})
     assert repetida.status_code == 409

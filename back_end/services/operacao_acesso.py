@@ -146,7 +146,7 @@ def comp_ativo(agora):
 
 
 def lotes_visiveis(sessao, ctx, codigo=None, viagem_id=None, offset=None, limit=None, somente_consulta=True,
-                   busca=None, fase=None):
+                   busca=None, fase=None, incluir_arquivados=False):
     if somente_consulta and "consultar" not in ctx.permissoes:
         return []
     agora = agora_utc()
@@ -157,6 +157,9 @@ def lotes_visiveis(sessao, ctx, codigo=None, viagem_id=None, offset=None, limit=
     if ctx.papel != "cliente":
         filtros.append(LoteOperacional.empresa_id == ctx.empresa.id)
     consulta = select(LoteOperacional).where(or_(*filtros)).order_by(LoteOperacional.id.desc())
+    if not incluir_arquivados:
+        from services.cadastros import filtro_ativos
+        consulta = consulta.where(filtro_ativos(LoteOperacional, "lote"))
     if codigo is not None:
         consulta = consulta.where(LoteOperacional.codigo == codigo_operacional(codigo))
     if viagem_id is not None:
@@ -207,7 +210,7 @@ def concessao(sessao, ctx, lote):
 def lote_acessivel(sessao, ctx, codigo, permissao="consultar"):
     recebe_por_concessao = ctx.papel == "cliente" and permissao == "receber"
     exigir(ctx, "consultar" if recebe_por_concessao else permissao)
-    lotes = lotes_visiveis(sessao, ctx, codigo=codigo, limit=1, somente_consulta=False)
+    lotes = lotes_visiveis(sessao, ctx, codigo=codigo, limit=1, somente_consulta=False, incluir_arquivados=permissao == "consultar")
     if not lotes:
         log_security_block(
             "IDOR",
@@ -217,6 +220,9 @@ def lote_acessivel(sessao, ctx, codigo, permissao="consultar"):
         )
         erro(404, "Lote indisponível.")
     lote = lotes[0]
+    from services.cadastros import arquivo
+    if arquivo(sessao, "lote", lote.id) and (ctx.empresa.id != lote.empresa_id or ctx.papel == "cliente"):
+        erro(404, "Lote indisponível.")
     comp = concessao(sessao, ctx, lote)
     if permissao != "consultar" and comp and permissao not in comp.direitos:
         log_security_block(

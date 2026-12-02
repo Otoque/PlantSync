@@ -12,6 +12,7 @@ from models.banco import abrir_sessao
 from models.limites import TEMP_FISICA_MAX, TEMP_FISICA_MIN
 from models.operacao import Ambiente, FonteSensor, LoteOperacional, Ocorrencia
 from security.audit_log import log_security_block
+from services import cadastros, painel
 from services import operacao as fluxo, operacao_monitoramento as monitor, operacao_viagens as viagens
 from services.acessos import Contexto, exigir, obter_contexto
 from services.datas import agora_utc
@@ -77,6 +78,8 @@ class CriarLote(Faixa):
 
 
 class EditarLote(Faixa, EmVersao):
+    version: Versao
+    reason: Motivo
     variety: Texto | None = None
     client: Nome | None = None
     destination: Nome | None = None
@@ -85,7 +88,6 @@ class EditarLote(Faixa, EmVersao):
     weightKg: Peso | None = None
     origin: Texto | None = None
     producer: Nome | None = None
-    reason: Motivo | None = None
 
 
 class Movimento(EmVersao):
@@ -102,6 +104,28 @@ class CriarAmbiente(Dados):
     type: Literal["camara", "compartimento"]
 
 
+class CorrigirCadastro(Dados):
+    version: Versao
+    reason: Motivo
+
+
+class EditarAmbiente(CorrigirCadastro):
+    name: Nome | None = None
+    type: Literal["camara", "compartimento"] | None = None
+
+
+class EditarSensor(CorrigirCadastro):
+    name: Nome | None = None
+    channel: Positivo | None = None
+
+
+class EditarViagem(CorrigirCadastro):
+    vehicle: Nome | None = None
+    carrier: Nome | None = None
+    responsible: Nome | None = None
+    origin: Texto | None = None
+
+
 class CriarSensor(Dados):
     name: Nome
     type: Literal["thingspeak", "manual"] = "thingspeak"
@@ -116,12 +140,14 @@ class CriarSensor(Dados):
         return self
 
 
-class VincularSensor(Dados):
+class VincularSensor(EmVersao):
+    reason: Motivo | None = None
     environmentId: Positivo
     effectiveAt: datetime | None = None
 
 
-class EncerrarVinculo(Dados):
+class EncerrarVinculo(EmVersao):
+    reason: Motivo | None = None
     effectiveAt: datetime | None = None
 
 
@@ -232,10 +258,32 @@ def exigir_humano(ctx):
 @router.get("/lotes")
 def listar_lotes(sessao: Banco, ctx: Ctx, offset: Deslocamento = 0, limit: Pagina = 100,
                  busca: Annotated[str | None, Query(max_length=240)] = None,
-                 fase: Annotated[int | None, Query(ge=0, le=3)] = None):
+                 fase: Annotated[int | None, Query(ge=0, le=3)] = None,
+                 recebido_desde: datetime | None = None, recebido_ate: datetime | None = None,
+                 desvio_atual: bool | None = None, despacho_pendente: bool | None = None,
+                 atencao: bool | None = None):
     exigir(ctx, "consultar")
-    lotes = lotes_visiveis(sessao, ctx, offset=offset, limit=limit, busca=busca, fase=fase)
+    if any(valor is not None for valor in (recebido_desde, recebido_ate, desvio_atual, despacho_pendente, atencao)):
+        lotes = painel.filtrar_lotes(sessao, ctx, fase=fase, busca=busca, recebido_desde=recebido_desde,
+                                    recebido_ate=recebido_ate, desvio_atual=desvio_atual,
+                                    despacho_pendente=despacho_pendente, atencao=atencao)[offset:offset + limit]
+    else:
+        lotes = lotes_visiveis(sessao, ctx, offset=offset, limit=limit, busca=busca, fase=fase)
     return [monitor.dados_lote(sessao, ctx, lote) for lote in lotes]
+
+
+@router.get("/painel/resumo")
+def resumo_painel(sessao: Banco, ctx: Ctx, resposta: Response):
+    resposta.headers["Cache-Control"] = "no-store"
+    return painel.resumo(sessao, ctx)
+
+
+@router.get("/painel/viagens")
+def viagens_painel(sessao: Banco, ctx: Ctx, resposta: Response,
+                   limit: Annotated[int, Query(ge=1, le=200)] = 100,
+                   cursor: Annotated[str | None, Query(max_length=256)] = None):
+    resposta.headers["Cache-Control"] = "no-store"
+    return painel.frota(sessao, ctx, limit, cursor)
 
 
 @router.post("/lotes", status_code=201)
@@ -343,62 +391,94 @@ def historico(codigo: str, sessao: Banco, ctx: Ctx, offset: Deslocamento = 0, li
 def ambientes(sessao: Banco, ctx: Ctx, offset: Deslocamento = 0, limit: Pagina = 100):
     exigir(ctx, "operar")
     exigir_escopo(ctx, "ambiente")
-    consulta = select(Ambiente).where(Ambiente.empresa_id == ctx.empresa.id).order_by(Ambiente.nome)
+    consulta = select(Ambiente).where(Ambiente.empresa_id == ctx.empresa.id, cadastros.filtro_ativos(Ambiente, "ambiente")).order_by(Ambiente.nome)
     return [monitor.dados_ambiente(sessao, a, ctx) for a in sessao.scalars(consulta.offset(offset).limit(limit))]
 
 
 @router.post("/ambientes", status_code=201)
-def criar_ambiente(dados: CriarAmbiente, sessao: Banco, ctx: Ctx):
+def criar_ambiente(dados: CriarAmbiente, sessao: Banco, ctx: Ctx, chave: Chave = None):
     exigir_humano(ctx)
     exigir(ctx, "operar")
-    with transacao(sessao):
+    def aplicar():
+        from services.acessos import bloquear_empresa
+        bloquear_empresa(sessao, ctx.empresa.id)
         ambiente = Ambiente(nome=dados.name, tipo=dados.type, empresa_id=ctx.empresa.id)
         sessao.add(ambiente)
         sessao.flush()
+        cadastros.auditar(sessao, ctx, "ambiente", ambiente, "criar", "Cadastro inicial", {}, cadastros.retrato(ambiente))
         return monitor.dados_ambiente(sessao, ambiente, ctx)
+    return mutacao(sessao, ctx, chave, "criar-ambiente", dados, aplicar)
 
 
 @router.get("/sensores")
 def sensores(sessao: Banco, ctx: Ctx, offset: Deslocamento = 0, limit: Pagina = 100):
     exigir(ctx, "operar" if "operar" in ctx.permissoes else "integrar")
-    consulta = select(FonteSensor).where(FonteSensor.empresa_id == ctx.empresa.id).order_by(FonteSensor.nome)
+    consulta = select(FonteSensor).where(FonteSensor.empresa_id == ctx.empresa.id, cadastros.filtro_ativos(FonteSensor, "sensor")).order_by(FonteSensor.nome)
     fontes = [fonte for fonte in sessao.scalars(consulta) if escopo(ctx, "sensor", fonte.id)]
     return [monitor.dados_sensor(sessao, fonte) for fonte in fontes[offset:offset + limit]]
 
 
 @router.post("/sensores", status_code=201)
-def criar_sensor(dados: CriarSensor, sessao: Banco, ctx: Ctx):
+def criar_sensor(dados: CriarSensor, sessao: Banco, ctx: Ctx, chave: Chave = None):
     exigir_humano(ctx)
     exigir(ctx, "operar")
-    with transacao(sessao):
+    def aplicar():
+        from services.acessos import bloquear_empresa
+        bloquear_empresa(sessao, ctx.empresa.id)
+        if dados.channel is not None:
+            existente = sessao.scalar(select(FonteSensor).where(FonteSensor.canal == dados.channel))
+            if existente:
+                if existente.empresa_id == ctx.empresa.id:
+                    erro(409, "Este canal já está cadastrado na sua empresa. Edite ou vincule o sensor existente; para refazer, arquive-o primeiro.")
+                erro(409, "Canal indisponível para cadastro.")
         fonte = FonteSensor(empresa_id=ctx.empresa.id, nome=dados.name, tipo=dados.type, canal=dados.channel)
         sessao.add(fonte)
         sessao.flush()
         if dados.environmentId:
             ambiente = fluxo.ambiente_da_empresa(sessao, ctx, dados.environmentId)
             monitor.vincular_sensor(sessao, ctx, fonte, ambiente, efetivo(dados.effectiveAt))
+        cadastros.auditar(sessao, ctx, "sensor", fonte, "criar", "Cadastro inicial", {}, cadastros.retrato(fonte))
         return monitor.dados_sensor(sessao, fonte)
+    return mutacao(sessao, ctx, chave, "criar-sensor", dados, aplicar)
+
+
+def alterar_vinculo_sensor(sensor_id, dados, sessao, ctx, chave, vincular):
+    exigir_humano(ctx)
+    exigir(ctx, "operar")
+    fonte = monitor.sensor_da_empresa(sessao, ctx, sensor_id)
+
+    def aplicar():
+        from services.acessos import bloquear_empresa
+        from models.operacao import VinculoSensor
+        bloquear_empresa(sessao, ctx.empresa.id)
+        sessao.refresh(fonte)
+        cadastros.exigir_ativo(sessao, "sensor", fonte.id)
+        conferir_versao(fonte, dados.version)
+        ambiente = fluxo.ambiente_da_empresa(sessao, ctx, dados.environmentId) if vincular else None
+        def retrato_vinculo():
+            vinculos = sessao.scalars(select(VinculoSensor).where(VinculoSensor.fonte_id == fonte.id)
+                                      .order_by(VinculoSensor.id))
+            return {**cadastros.retrato(fonte), "links": [cadastros.retrato(v) for v in vinculos]}
+        antes = retrato_vinculo()
+        monitor.vincular_sensor(sessao, ctx, fonte, ambiente, efetivo(dados.effectiveAt))
+        sessao.flush()
+        acao = "vincular" if vincular else "desvincular"
+        motivo = dados.reason or "Alteração de vínculo por cliente legado sem motivo informado."
+        cadastros.auditar(sessao, ctx, "sensor", fonte, acao, motivo, antes, retrato_vinculo())
+        return monitor.dados_sensor(sessao, fonte)
+
+    acao = "vincular" if vincular else "desvincular"
+    return mutacao(sessao, ctx, chave, f"{acao}-sensor:{sensor_id}", dados, aplicar)
 
 
 @router.post("/sensores/{sensor_id}/vincular")
-def vincular_sensor(sensor_id: int, dados: VincularSensor, sessao: Banco, ctx: Ctx):
-    exigir_humano(ctx)
-    exigir(ctx, "operar")
-    fonte = monitor.sensor_da_empresa(sessao, ctx, sensor_id)
-    ambiente = fluxo.ambiente_da_empresa(sessao, ctx, dados.environmentId)
-    with transacao(sessao):
-        monitor.vincular_sensor(sessao, ctx, fonte, ambiente, efetivo(dados.effectiveAt))
-        return monitor.dados_sensor(sessao, fonte)
+def vincular_sensor(sensor_id: int, dados: VincularSensor, sessao: Banco, ctx: Ctx, chave: Chave = None):
+    return alterar_vinculo_sensor(sensor_id, dados, sessao, ctx, chave, True)
 
 
 @router.post("/sensores/{sensor_id}/desvincular")
-def desvincular_sensor(sensor_id: int, dados: EncerrarVinculo, sessao: Banco, ctx: Ctx):
-    exigir_humano(ctx)
-    exigir(ctx, "operar")
-    fonte = monitor.sensor_da_empresa(sessao, ctx, sensor_id)
-    with transacao(sessao):
-        monitor.vincular_sensor(sessao, ctx, fonte, None, efetivo(dados.effectiveAt))
-        return monitor.dados_sensor(sessao, fonte)
+def desvincular_sensor(sensor_id: int, dados: EncerrarVinculo, sessao: Banco, ctx: Ctx, chave: Chave = None):
+    return alterar_vinculo_sensor(sensor_id, dados, sessao, ctx, chave, False)
 
 
 @router.post("/sensores/{sensor_id}/leituras")
@@ -598,8 +678,14 @@ def revogar_compartilhamento(codigo: str, comp_id: int, sessao: Banco, ctx: Ctx)
 
 
 @router.get("/publico/{codigo}")
-def resumo_publico(codigo: str, sessao: Banco):
-    return monitor.resumo_publico(sessao, codigo)
+def resumo_publico(codigo: str, sessao: Banco, resposta: Response,
+                   offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+                   limit: Annotated[int, Query(ge=1, le=500)] = 500,
+                   route_offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+                   route_limit: Annotated[int, Query(ge=1, le=500)] = 500):
+    resposta.headers["Cache-Control"] = "no-store"
+    resposta.headers["Referrer-Policy"] = "no-referrer"
+    return monitor.resumo_publico(sessao, codigo, offset, limit, route_offset, route_limit)
 
 
 @router.get("/lotes/{codigo}/laudo")
@@ -653,3 +739,60 @@ def laudo_secreto(token: str, sessao: Banco, resposta: Response):
     resposta.headers["Cache-Control"] = "no-store"
     resposta.headers["Referrer-Policy"] = "no-referrer"
     return monitor.laudo_secreto(sessao, token)
+
+
+@router.patch("/ambientes/{identificador}")
+def corrigir_ambiente(identificador: int, dados: EditarAmbiente, sessao: Banco, ctx: Ctx, chave: Chave = None):
+    return mutacao(sessao, ctx, chave, f"editar-ambiente:{identificador}", dados,
+        lambda: monitor.dados_ambiente(sessao, cadastros.editar(sessao, ctx, "ambiente", identificador, dados_editaveis(dados)), ctx))
+
+
+@router.patch("/sensores/{identificador}")
+def corrigir_sensor(identificador: int, dados: EditarSensor, sessao: Banco, ctx: Ctx, chave: Chave = None):
+    return mutacao(sessao, ctx, chave, f"editar-sensor:{identificador}", dados,
+        lambda: monitor.dados_sensor(sessao, cadastros.editar(sessao, ctx, "sensor", identificador, dados_editaveis(dados, {"channel"}))))
+
+
+@router.patch("/viagens/{identificador}")
+def corrigir_viagem(identificador: str, dados: EditarViagem, sessao: Banco, ctx: Ctx, chave: Chave = None):
+    return mutacao(sessao, ctx, chave, f"editar-viagem:{identificador}", dados,
+        lambda: viagens.dados_viagem(sessao, ctx, cadastros.editar(sessao, ctx, "viagem", identificador, dados_editaveis(dados))))
+
+
+@router.post("/ambientes/{identificador}/arquivar")
+def arquivar_ambiente(identificador: int, dados: CorrigirCadastro, sessao: Banco, ctx: Ctx, chave: Chave = None):
+    return mutacao(sessao, ctx, chave, f"arquivar-ambiente:{identificador}", dados,
+        lambda: cadastros.arquivar(sessao, ctx, "ambiente", identificador, dados.model_dump()))
+
+
+@router.post("/sensores/{identificador}/arquivar")
+def arquivar_sensor(identificador: int, dados: CorrigirCadastro, sessao: Banco, ctx: Ctx, chave: Chave = None):
+    return mutacao(sessao, ctx, chave, f"arquivar-sensor:{identificador}", dados,
+        lambda: cadastros.arquivar(sessao, ctx, "sensor", identificador, dados.model_dump()))
+
+
+@router.post("/viagens/{identificador}/arquivar")
+def arquivar_viagem(identificador: str, dados: CorrigirCadastro, sessao: Banco, ctx: Ctx, chave: Chave = None):
+    return mutacao(sessao, ctx, chave, f"arquivar-viagem:{identificador}", dados,
+        lambda: cadastros.arquivar(sessao, ctx, "viagem", identificador, dados.model_dump()))
+
+
+@router.post("/lotes/{identificador}/arquivar")
+def arquivar_lote(identificador: str, dados: CorrigirCadastro, sessao: Banco, ctx: Ctx, chave: Chave = None):
+    return mutacao(sessao, ctx, chave, f"arquivar-lote:{identificador}", dados,
+        lambda: cadastros.arquivar(sessao, ctx, "lote", identificador, dados.model_dump()))
+
+
+@router.get("/cadastros/{tipo}/{identificador}/historico")
+def historico_cadastro(tipo: Literal["ambiente", "sensor", "lote", "viagem", "fruta"], identificador: str,
+                      sessao: Banco, ctx: Ctx, offset: Deslocamento = 0, limit: Pagina = 100):
+    return cadastros.historico(sessao, ctx, tipo, identificador, offset, limit)
+
+
+@router.get("/cadastros/{tipo}")
+def cadastros_arquivados(tipo: Literal["ambiente", "sensor", "lote", "viagem", "fruta"],
+                        sessao: Banco, ctx: Ctx, archived: bool = True,
+                        offset: Deslocamento = 0, limit: Pagina = 100):
+    if not archived:
+        erro(422, "Use a lista operacional para consultar cadastros ativos.")
+    return cadastros.listar_arquivados(sessao, ctx, tipo, offset, limit)
