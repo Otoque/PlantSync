@@ -45,15 +45,17 @@ configuração privada do clone:
 2. Copie `credentials.h.example` para essa mesma pasta, renomeando para
    `credentials.h`. Para verificar a compilação, use valores fictícios.
 3. Abra `PlantSync-Edge.ino` no Arduino IDE. Use o pacote **esp32 by Espressif
-   Systems 3.3.12** e as bibliotecas **ArduinoJson**, **DHT sensor library** e
-   sua dependência **Adafruit Unified Sensor** já instaladas. A mudança não pede
-   instalação nem atualização de dependências.
-4. Em **Ferramentas → Placa → esp32**, selecione **ESP32C3 Dev Module** para esta
-   fonte v2. Mantenha **Core Debug Level: None** para evitar logs internos de
-   SSIDs. Clique em **Verificar** (ícone de confirmação). Isso compila sem
-   gravar a placa e não exige selecionar uma porta serial.
-5. Verifique primeiro com os defines antigos e a macro multirrede comentada.
-   Depois ative a macro e repita com duas redes fictícias e uma entrada vazia.
+   Systems 3.3.12** e instale as bibliotecas de `libraries.txt`. **PubSubClient**
+   só é necessária ao habilitar MQTT.
+4. Em **Ferramentas → Placa → esp32**, selecione **ESP32C3 Dev Module**. O
+   firmware mantém HTTP/ThingSpeak como padrão. Para habilitar MQTT, descomente
+   `USAR_MQTT` em `main.ino`, configure `MQTT_CA_CERT` em `credentials.h` com a
+   CA confiável do broker e instale PubSubClient. A compilação recusa MQTT sem
+   esse certificado. Mantenha **Core Debug Level: None** para evitar logs
+   internos de SSIDs. Clique em **Verificar** sem gravar a placa.
+5. Verifique a configuração padrão, depois ative a macro multirrede e repita com
+   duas redes fictícias e uma entrada vazia. Se for validar MQTT, faça isso
+   apenas com uma CA de broker válida e sem incluir credenciais no repositório.
    Guarde a saída de compilação de cada configuração.
 
 Alternativa pelo Arduino CLI, quando o core e as bibliotecas já estão disponíveis
@@ -64,9 +66,9 @@ arduino-cli compile --fqbn esp32:esp32:esp32c3 'CAMINHO/PlantSync-Edge'
 ```
 
 A placa física ESP32 clássica exige **ESP32 Dev Module** (`esp32:esp32:esp32`)
-e a cópia v3 preparada pelo coordenador com seus pinos e transporte. Compilar
-esta fonte v2 para C3 não comprova execução no ESP32 clássico. Grave somente após
-conferir placa e porta, sem apagar toda a flash.
+e a cópia preparada para seus pinos. Compilar esta fonte para C3 não comprova
+execução no ESP32 clássico. Grave somente após conferir placa e porta, sem
+apagar toda a flash.
 
 ## Funcionamento e limites
 

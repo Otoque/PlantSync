@@ -157,7 +157,7 @@ Deixe os dois terminais abertos. Acesse o [painel PlantSync](http://127.0.0.1:55
 Se a sua placa é um C3 Mini, leia primeiro a seção [ESP32-C3 Mini com DHT11](#esp32-c3-mini-com-dht11) para conferir a ligação do sensor.
 
 1. Na Arduino IDE, abra **Arquivo → Preferências**. Em **URLs adicionais para gerenciadores de placas**, adicione o [endereço do pacote ESP32 da Espressif](https://espressif.github.io/arduino-esp32/package_esp32_index.json). No **Gerenciador de Placas**, instale **esp32**, da **Espressif Systems**. Consulte o [guia oficial](https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html) se o pacote não aparecer.
-2. No **Gerenciador de Bibliotecas**, instale **DHT sensor library** (Adafruit), **Adafruit Unified Sensor** e **ArduinoJson**, conforme a [lista de bibliotecas](hardware/plantsync-edge/libraries.txt).
+2. No **Gerenciador de Bibliotecas**, instale as bibliotecas listadas em [libraries.txt](hardware/plantsync-edge/libraries.txt). **PubSubClient** só é necessária se você habilitar MQTT no firmware; HTTP/ThingSpeak continua sendo o padrão.
 3. Com a placa desligada do USB, monte o circuito. Confirme os nomes dos pinos na documentação da sua placa. Use **3,3 V** e um **GND comum**. Os sinais ligados ao ESP32 não devem ultrapassar 3,3 V.
 
 | Sinal | ESP32-C3 deste projeto |
