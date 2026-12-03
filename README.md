@@ -1,10 +1,21 @@
 # PlantSync
 
-O PlantSync registra a temperatura e a umidade de cargas de frutas no Vale do São Francisco. O ESP32 envia as medições ao ThingSpeak. A API busca essas medições, guarda no banco local e calcula o risco por calor e frio. O painel mostra as cargas, os alertas e o laudo.
+O PlantSync acompanha a conservação de cargas de frutas do Vale do São Francisco, da preparação do lote ao recebimento. A equipe reúne no mesmo painel os registros de cada etapa, as condições de armazenamento e transporte e o laudo da carga.
 
-**Fluxo completo:** sensor → ESP32 → ThingSpeak → API → painel → QR.
+- **Lotes e operação.** Cadastre ambientes, sensores e veículos, associe lotes às viagens e acompanhe o histórico por empresa, com contas e permissões individuais. Consulte o [contrato da API](docs/API-OPERACAO.md) para integrar outros sistemas.
+- **Monitoramento da cadeia do frio.** O ESP32 envia leituras de temperatura e umidade ao ThingSpeak. A plataforma sincroniza as medições, mostra a evolução em gráficos e calcula o risco pela exposição ao calor e ao frio conforme a faixa de cada lote. Veja como funciona a [sincronização](docs/CADASTROS-E-MONITORAMENTO.md#sincronização-automática).
+- **Rastreio e entrega.** Acompanhe no mapa as posições enviadas pelo [celular](docs/RASTREIO-NO-CELULAR.md) ou por integração autorizada. Imprima uma etiqueta QR para consultar as condições de conservação sem login. A rota do lote fica disponível nessa consulta após a conclusão de todas as viagens do lote.
+- **Análise de viagens.** O modelo [K-Means](docs/entrega-ia-2av/README.md) agrupa viagens com desvios de temperatura e aponta possíveis padrões de falha para a equipe investigar.
 
-Este guia começa do zero no Windows e no Linux. Siga o bloco de comandos do seu sistema. Você pode abrir o painel antes de ligar a placa. Para ver novas medições, a placa precisa publicar no canal que a API está lendo.
+## PlantSync em uso
+
+![Painel do PlantSync com lotes por etapa, alertas e viagens em andamento](docs/img/painel-operacional.jpg)
+
+| Medições do lote | Rota da viagem |
+| --- | --- |
+| ![Gráfico de temperatura com a faixa esperada e resumo do risco do lote](docs/img/medicoes-lote.jpg) | ![Mapa do PlantSync com posições da viagem e paradas previstas](docs/img/rota-viagem.jpg) |
+
+*Capturas da demonstração local com dados e posições simulados.*
 
 ## Operação por empresa
 
@@ -15,6 +26,8 @@ Se você já possui um banco com lotes e leituras, faça o ensaio de migração 
 Para corrigir ou arquivar cadastros, consultar registros retirados e entender a associação das leituras, consulte [Cadastros e monitoramento](docs/CADASTROS-E-MONITORAMENTO.md).
 
 ## 1. Baixe o projeto
+
+O guia cobre Windows e Linux. Você pode abrir o painel antes de ligar a placa. Para receber novas medições, configure o ESP32 e a API para usarem o mesmo canal ThingSpeak.
 
 Instale o [Git](https://git-scm.com/downloads) e o [Python 3.14](https://www.python.org/downloads/). Para gravar uma placa, instale também a [Arduino IDE](https://www.arduino.cc/en/software/).
 
