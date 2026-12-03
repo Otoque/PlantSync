@@ -140,7 +140,9 @@ def novo_lote(sessao, ctx, dados):
     sessao.add(lote)
     sessao.flush()
     from services.cadastros import auditar, retrato
-    auditar(sessao, ctx, "lote", lote, "criar", motivo or "Cadastro inicial", {}, retrato(lote))
+    if ctx.conta:
+        auditar(sessao, ctx, "lote", lote, "criar", motivo or "Cadastro inicial", {}, retrato(lote))
+    # O evento operacional registra também o autor quando ele é uma integração.
     nova_permanencia(sessao, lote, data)
     registrar_evento(sessao, ctx, lote, "Preparação iniciada", data, motivo=motivo, dados={
         "ambiente": ambiente.nome, "faixa": faixa, "fluxoVersao": lote.fluxo_versao,
@@ -152,7 +154,7 @@ def editar_lote(sessao, ctx, lote, dados):
     from services.cadastros import exigir_ativo, validar_edicao, retrato, auditar
     exigir_ativo(sessao, "lote", lote.id)
     validar_edicao(lote, dados)
-    antes = retrato(lote)
+    antes = retrato(lote) if ctx.conta else None
     dono(ctx, lote)
     exigir_acao_fluxo(obter_fluxo(sessao, lote.empresa_id, lote.fluxo_versao), ctx.papel, "editar")
     conferir_versao(lote, dados.pop("version", None))
@@ -177,7 +179,7 @@ def editar_lote(sessao, ctx, lote, dados):
         lote.versao += 1
         registrar_evento(sessao, ctx, lote, "Dados do lote atualizados", agora_utc(), lote.fase,
                          dados.get("reason"), alteracoes)
-    if alteracoes:
+    if alteracoes and antes is not None:
         auditar(sessao, ctx, "lote", lote, "editar", dados["reason"], antes, retrato(lote))
     return lote
 

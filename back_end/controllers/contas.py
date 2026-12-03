@@ -172,10 +172,19 @@ def trocar_senha(dados: TrocaSenha, credenciais=Depends(acessos.esquema_bearer),
 
 @router.get("/contexto")
 def contexto_atual(contexto: acessos.Contexto = Depends(acessos.obter_contexto)):
-    return {
+    resultado = {
         "usuario": acessos.usuario_json(contexto.conta) if contexto.conta else None,
         "empresa": acessos.vinculo_json(contexto.empresa, contexto.papel, contexto.permissoes),
     }
+    if contexto.integracao is not None:
+        integracao = contexto.integracao
+        resultado["integracao"] = {
+            "id": integracao.id,
+            "recurso_tipo": integracao.recurso_tipo,
+            "recurso_id": integracao.recurso_id,
+            "expira_em": formatar_utc(integracao.expira_em),
+        }
+    return resultado
 
 
 @router.get("/empresas")

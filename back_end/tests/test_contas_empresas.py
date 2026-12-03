@@ -73,7 +73,9 @@ def test_login_expiracao_revogacao_e_senha(api_acessos, banco):
     dados = login(api)
     assert dados["usuario"] == {"id": conta_id, "nome": "operacao", "plataforma": True}
     assert [empresa["id"] for empresa in dados["empresas"]] == [empresa_id]
-    assert api.get("/api/v1/contexto", headers=headers(dados["token"])).json()["empresa"] == dados["empresas"][0]
+    contexto = api.get("/api/v1/contexto", headers=headers(dados["token"]))
+    assert contexto.status_code == 200
+    assert contexto.json() == {"usuario": dados["usuario"], "empresa": dados["empresas"][0]}
     hash_token = autenticacao.hash_do_token(dados["token"])
     with banco() as sessao:
         sessao_conta = sessao.get(SessaoConta, hash_token)
@@ -209,7 +211,14 @@ def test_integracao_restrita_a_empresa_com_segredo_revelado_uma_vez(api_acessos,
         assert (integracao.empresa_id, integracao.recurso_tipo, integracao.recurso_id) == (empresa_a, "viagem", "V-1")
         assert integracao.token_hash == autenticacao.hash_do_token(token)
     contexto = api.get("/api/v1/contexto", headers=headers(token))
-    assert contexto.json()["empresa"]["permissoes"] == ["integrar"]
+    assert contexto.status_code == 200
+    assert contexto.headers["Cache-Control"] == "no-store"
+    assert contexto.json() == {
+        "usuario": None,
+        "empresa": {"id": empresa_a, "nome": "Frutas Norte", "papel": "integracao", "permissoes": ["integrar"]},
+        "integracao": {"id": criada["id"], "recurso_tipo": "viagem", "recurso_id": "V-1", "expira_em": dados["expira_em"]},
+    }
+    assert token not in contexto.text
     assert api.get("/api/v1/contexto", headers=headers(token, empresa_b)).status_code == 403
     assert api.get("/api/v1/equipe", headers=headers(token)).status_code == 403
     assert api.get("/api/v1/empresas", headers=headers(token)).status_code == 401
@@ -217,6 +226,29 @@ def test_integracao_restrita_a_empresa_com_segredo_revelado_uma_vez(api_acessos,
     assert "token" not in instancias[0] and instancias[0]["ultimo_uso_em"]
     assert api.delete(f"/api/v1/integracoes/{criada['id']}", headers=headers(admin)).status_code == 204
     assert api.get("/api/v1/contexto", headers=headers(token)).status_code == 401
+
+
+def test_contexto_integracao_sem_recurso_e_com_expiracao(api_acessos, banco):
+    api, _, _ = api_acessos
+    admin = login(api)["token"]
+    expira_em = formatar_utc(agora_utc() + timedelta(days=1))
+    resposta = api.post("/api/v1/integracoes", headers=headers(admin),
+                        json={"nome": "Consulta geral", "permissoes": ["consultar"], "expira_em": expira_em})
+    assert resposta.status_code == 201
+    criada = resposta.json()
+    cabecalhos = headers(criada["token"])
+    contexto = api.get("/api/v1/contexto", headers=cabecalhos)
+    assert contexto.status_code == 200
+    assert contexto.json()["integracao"] == {
+        "id": criada["id"], "recurso_tipo": None, "recurso_id": None, "expira_em": expira_em,
+    }
+    with banco() as sessao:
+        sessao.get(Integracao, criada["id"]).expira_em = agora_utc() - timedelta(seconds=1)
+        sessao.commit()
+    expirado = api.get("/api/v1/contexto", headers=cabecalhos)
+    assert expirado.status_code == 401
+    assert "integracao" not in expirado.json()
+    assert criada["token"] not in expirado.text
 
 
 def test_permissoes_de_papel_atualizam_sessao_sem_afetar_outra_empresa(api_acessos, banco):
